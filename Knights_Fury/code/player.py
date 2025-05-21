@@ -141,3 +141,25 @@ class Player:
         snapped_angle = int((angle + 22.5) // 45) * 45 % 360
 
         return snapped_angle
+
+    def export_player_data(self):
+        return {
+            "x": self.x,
+            "y": self.y,
+            "size": self.size,
+            "middle": self.middle,
+            "sword_size": self.sword_size,
+            "attack_range": self.attack_range,
+            "movespeed": self.movespeed,
+            "rect": self.rect,
+            "position": self.position,
+            "angle": self.angle,
+            "moving": self.moving,
+            "last_position": self.last_position,
+            "attacking": self.attacking,
+            "attack_frame": self.attack_frame,
+            "last_hit": self.last_hit,
+            "arrows": self.arrows,
+            "health": self.health,
+            "kills": self.kills
+        }

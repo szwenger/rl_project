@@ -9,7 +9,10 @@
 # ---------- Import Modules and Libaries ----------
 
 import pygame, random, math, time
-from constants import * # Import all variables from variables.py
+import json
+
+# Import custom modules
+from constants import * # Import all variables from variables.py -> this is stupid, we should have used a json file
 from main_menu import MainMenu
 from start_screen import Start_Screen
 from options import Options
@@ -125,7 +128,7 @@ def rotate_image(source_pos, target_pos, image):
 
     return image_rotated
 
-# define new function for snapping image rotation
+# define new function for snapping to 8-dir image rotation
 def snap_rotate_image(source_pos, target_pos, image):
     # Calculate the angle between the source and the target
     source_pos_vector = pygame.math.Vector2(source_pos)
