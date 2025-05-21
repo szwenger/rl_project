@@ -136,4 +136,8 @@ class Player:
         target_pos_vector = pygame.math.Vector2(mouse_pos)
         direction = target_pos_vector - source_pos_vector
         angle = math.degrees(math.atan2(direction.x, direction.y))
-        return angle
+
+        #restrict to 8 directions
+        snapped_angle = int((angle + 22.5) // 45) * 45 % 360
+
+        return snapped_angle

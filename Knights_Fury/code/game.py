@@ -125,6 +125,29 @@ def rotate_image(source_pos, target_pos, image):
 
     return image_rotated
 
+# define new function for snapping image rotation
+def snap_rotate_image(source_pos, target_pos, image):
+    # Calculate the angle between the source and the target
+    source_pos_vector = pygame.math.Vector2(source_pos)
+    target_pos_vector = pygame.math.Vector2(target_pos)
+    direction = target_pos_vector - source_pos_vector
+    angle = math.degrees(math.atan2(-direction.y, direction.x))
+
+    # Snap the angle to the nearest 45 degrees
+    snapped_angle = round(angle / 45) * 45
+
+    # Create a new surface with the same dimensions as the original image
+    image_rotated = pygame.Surface(image.get_size(), pygame.SRCALPHA)
+
+    # Rotate the image
+    rotated_image = pygame.transform.rotate(image, snapped_angle)
+
+    # Blit the rotated image onto the new surface, centered
+    rect = rotated_image.get_rect(center=image_rotated.get_rect().center)
+    image_rotated.blit(rotated_image, rect)
+
+    return image_rotated
+
 snowflakes = []
 for _ in range(100):  # Create 100 snowflakes
     flake = {
@@ -499,7 +522,7 @@ while run:
         mouse_pos = cursor.get_position()
         
         # Rotate the player image to the mouse position
-        player_img_rotated = rotate_image(player.middle, mouse_pos, player_img)
+        player_img_rotated = snap_rotate_image(player.middle, mouse_pos, player_img)
 
         # Draw Player Model
         player.draw(screen, player_img_rotated)
