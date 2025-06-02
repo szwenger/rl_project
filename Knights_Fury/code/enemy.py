@@ -35,7 +35,6 @@ class Enemy:
         self.relative_attackrange = attackrange
         self.attackrange = int(round((self.relative_attackrange/1000) * field.sidelength))
         
-        
 
 
     def get_direction(self, player_pos):
@@ -108,9 +107,19 @@ class Enemy:
         self.attackrange = int(round((self.relative_attackrange/1000) * field.sidelength))
 
         self.rect = pygame.Rect((round(self.x), round(self.y)), self.size)
-           
 
-            
+    # Export enemy data
+    def export_data(self):
+        return {
+            "x": self.x,
+            "y": self.y,
+            "size": self.size,
+            "speed": self.speed,
+            "weaponsize": self.weaponsize,
+            "attackrange": self.attackrange,
+            "health": self.health,
+            "type": self.type
+        }
       
 
 class SmallGoblin(Enemy):
@@ -157,7 +166,7 @@ class archer(Enemy):
         self.attackrange = 400
         self.type = "ranged"
         super().__init__(self.size, self.speed, self.weaponsize, self.attackrange, field)  
-        self.arrows = [] 
+        self.arrows = []
         
     def calculate_angle_to_player(self, player_pos: tuple):
         source_pos_vector = pygame.math.Vector2(self.middle)
@@ -166,7 +175,10 @@ class archer(Enemy):
         angle = math.degrees(math.atan2(direction.x, direction.y))
         return angle
 
-
+    def export_data(self):
+        data = super().export_data()
+        data["arrows"] = [arrow.export_data() for arrow in self.arrows]
+        return data
 
 
 
