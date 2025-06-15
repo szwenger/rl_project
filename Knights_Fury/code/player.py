@@ -144,8 +144,8 @@ class Player:
 
     def export_player_data(self):
         return {
-            "x": self.x,
-            "y": self.y,
+            "player_x": self.x,
+            "player_y": self.y,
             "size": self.size,
             "middle": self.middle,
             "sword_size": self.sword_size,
