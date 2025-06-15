@@ -58,6 +58,9 @@ class headless_screen:
         self.width = width
         self.height = height
 
+    def get_size(self):
+        return (self.width, self.height)
+
 if GUI_ENABLED:
     screen = pygame.display.set_mode((screen_width, screen_height),pygame.RESIZABLE) # Set the screen size
 else:
@@ -184,7 +187,7 @@ def export_all_params():
         'player_health': player.health,
         'player_kills': player.kills,
         'player_arrowcount': player.arrowcount,
-        'enemies': [{'position': enemy.position, 'health': enemy.health} for enemy in enemies],
+        'enemies': [{'position': (enemy.x, enemy.y), 'health': enemy.health} for enemy in enemies],
         'wave': wave,
         'score': score
     }
@@ -223,6 +226,10 @@ player = Player(field) # Create Player Object
 
 death_screen = Death_Screen(screen, player, field) # Create Death Screen Object
 options = Options(screen, screen_width, screen_height) # Create Options Object
+
+last_export_time = 0  # Initialize last export time for headless mode
+print_interval = 1000 // 3 # Export every 1/3 second (300ms)
+
 
 # ---------- Load Textures ----------
 
@@ -330,9 +337,9 @@ while run:
             f.close()
             print("You Died.")
             print(f"Score: {player.kills * wave}")
-            pygame.image.save(screen, get_path("_images", "before_death_screen.png"))
-            death_screen.background = pygame.image.load(get_path("_images", "before_death_screen.png"))
             if GUI_ENABLED:
+                pygame.image.save(screen, get_path("_images", "before_death_screen.png"))
+                death_screen.background = pygame.image.load(get_path("_images", "before_death_screen.png"))
                 status = "death_screen"
             else:
                 run = False
@@ -461,7 +468,7 @@ while run:
                         player.kills += 1
                         score = player.kills*wave
                         print("Kills: ", player.kills)
-                if not hit_enemy_indices and not GUI_ENABLED:  # If the list is empty, no enemies were hit
+                if not hit_enemy_indices and GUI_ENABLED:  # If the list is empty, no enemies were hit
                     missed_enemy = random.choice(player_sword_miss)
                     missed_enemy.play()
                 print("Player Attack")
@@ -608,7 +615,13 @@ while run:
 
             if not GUI_ENABLED:
                 pass
-    
+
+        if not GUI_ENABLED:
+            # Export parameters for headless mode
+            if current_time - last_export_time >= print_interval:
+                export_all_params()
+                last_export_time = current_time
+
     if status == "death_screen":
         # Draw Death Screen
         death_screen.draw(enemies)
@@ -687,5 +700,3 @@ if GUI_ENABLED:
     pygame.quit()
 
 print("Game Closed")
-
-pause
