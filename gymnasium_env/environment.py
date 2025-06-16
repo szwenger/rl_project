@@ -1,5 +1,6 @@
 import gymnasium as gym
 from gymnasium import spaces
+import numpy as np
 
 import sys
 import os
@@ -7,94 +8,45 @@ import os
 GAME_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Knights_Fury', 'code'))
 sys.path.append(GAME_PATH)
 
-from player import Player
-from enemy import SmallGoblin, Orc, archer
 from field import Field
+from player import Player
+from enemy import SmallGoblin
 
 class KnightsFuryEnv(gym.Env):
-    def __init__(self):
-        super(KnightsFuryEnv, self).__init__()
+    metadata = {"render_modes": ["human"], "render_fps": 60}
 
+    def __init__(self, render_mode=None):
+        super().__init__()
+
+        self.render_mode = render_mode
         self.field = Field()
         self.player = Player(self.field)
         self.enemies = [SmallGoblin(self.field)]
 
-        # Action space: [0: idle, 1: up, 2: down, 3: left, 4: right, 5: sword, 6: arrow]
-        self.action_space = spaces.Discrete(7)
+        # Define action and observation space
+        # Actions: 0=Idle, 1=Up, 2=Down, 3=Left, 4=Right, 5=Attack
+        self.action_space = spaces.Discrete(6)
 
-        # Observation: Flattened positions and health
-        self.observation_space = spaces.Box(low=0, high=1, shape=(10,), dtype=np.float32)
+        # Observation: player x/y, player HP, enemy x/y/distance/hp for first N enemies (padded)
+        self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
 
-        self.max_arrows = 10
-        self.max_enemies = 5
-
-        self.reset()
+        self.max_enemies = 1  # Simplify for now
 
     def _get_obs(self):
-        """Return normalized observation: player x/y, health, arrow count, then enemy x/y and health."""
-        obs = [
-            self.player.x / self.field.sidelength,
-            self.player.y / self.field.sidelength,
-            self.player.health / 5,
-            self.player.arrowcount / self.max_arrows,
-            ]
+        player_x = self.player.x / self.field.sidelength
+        player_y = self.player.y / self.field.sidelength
+        player_hp = self.player.health
 
-        for i in range(self.max_enemies):
-            if i < len(self.enemies):
-                enemy = self.enemies[i]
-                obs.extend([
-                    enemy.x / self.field.sidelength,
-                    enemy.y / self.field.sidelength,
-                    enemy.health / 5
-                ])
-            else:
-                obs.extend([0, 0, 0])  # pad if fewer enemies
+        enemy = self.enemies[0]
+        enemy_x = enemy.x / self.field.sidelength
+        enemy_y = enemy.y / self.field.sidelength
+        enemy_hp = enemy.health
+        dx = enemy_x - player_x
+        dy = enemy_y - player_y
+        dist = np.sqrt(dx ** 2 + dy ** 2)
 
-        return np.array(obs[:10], dtype=np.float32)
-
-    def step(self, action):
-        reward = 0
-        done = False
-        info = {}
-
-        # --- Handle actions ---
-        if action == 1: self.player.y = max(0, self.player.y - self.player.movespeed)
-        if action == 2: self.player.y = min(self.field.sidelength, self.player.y + self.player.movespeed)
-        if action == 3: self.player.x = max(0, self.player.x - self.player.movespeed)
-        if action == 4: self.player.x = min(self.field.sidelength, self.player.x + self.player.movespeed)
-        if action == 5:  # sword
-            hit_idxs = self.player.check_hit(None, self.enemies)
-            for idx in sorted(hit_idxs, reverse=True):
-                self.enemies[idx].health -= 1
-                if self.enemies[idx].health <= 0:
-                    self.enemies.pop(idx)
-                    reward += 1
-        if action == 6 and self.player.arrowcount > 0:  # arrow
-            self.player.arrowcount -= 1
-            # Simulate hit chance
-            if np.random.rand() < 0.3:
-                if self.enemies:
-                    self.enemies[0].health -= 1
-                    if self.enemies[0].health <= 0:
-                        self.enemies.pop(0)
-                        reward += 1
-
-        # --- Update state ---
-        self.player.position = (self.player.x, self.player.y)
-        self.player.rect.topleft = (int(self.player.x), int(self.player.y))
-
-        for enemy in self.enemies:
-            enemy.update((self.player.x, self.player.y), self.player.rect, enemy.speed, self.enemies)
-            if enemy.hitplayer:
-                self.player.health -= 1
-                enemy.hitplayer = False
-
-        if self.player.health <= 0:
-            done = True
-            reward -= 10
-
-        obs = self._get_obs()
-        return obs, reward, done, info
+        obs = np.array([player_x, player_y, player_hp, enemy_x, enemy_y, enemy_hp, dx, dy, dist, 0.0], dtype=np.float32)
+        return obs
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -103,8 +55,45 @@ class KnightsFuryEnv(gym.Env):
         self.enemies = [SmallGoblin(self.field)]
         return self._get_obs(), {}
 
+    def step(self, action):
+        # Process movement
+        dx, dy = 0, 0
+        if action == 1: dy = -1  # Up
+        elif action == 2: dy = 1   # Down
+        elif action == 3: dx = -1  # Left
+        elif action == 4: dx = 1   # Right
+
+        if dx != 0 or dy != 0:
+            self.player.x = np.clip(self.player.x + dx * self.player.movespeed, 0, self.field.sidelength - self.player.size[0])
+            self.player.y = np.clip(self.player.y + dy * self.player.movespeed, 0, self.field.sidelength - self.player.size[1])
+            self.player.rect.topleft = (self.player.x, self.player.y)
+            self.player.middle = (self.player.x + self.player.size[0] / 2, self.player.y + self.player.size[1] / 2)
+
+        # Process attack
+        if action == 5:
+            hit = self.player.check_hit(pygame.Surface(self.field.size), self.enemies)
+            for i in hit:
+                self.enemies[i].health -= 1
+
+        # Remove dead enemies
+        self.enemies = [e for e in self.enemies if e.health > 0]
+
+        # Update enemies
+        for enemy in self.enemies:
+            enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
+            if enemy.hitplayer:
+                self.player.health -= 1
+                enemy.hitplayer = False
+
+        terminated = self.player.health <= 0
+        reward = 1.0 if len(self.enemies) == 0 else -0.01
+        info = {}
+
+        return self._get_obs(), reward, terminated, False, info
+
     def render(self):
-        pass  # Optional: hook into your game drawing if needed
+        if self.render_mode == "human":
+            print("Rendering not yet implemented.")
 
     def close(self):
         pass

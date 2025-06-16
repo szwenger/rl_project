@@ -178,19 +178,33 @@ def snap_rotate_image(source_pos, target_pos, image):
 
     return image_rotated
 
+# Inputs for headless mode
+input_keys = {
+    pygame.K_w: "W",            # Up
+    pygame.K_a: "A",            # Left
+    pygame.K_s: "S",            # Down
+    pygame.K_d: "D",            # Right
+    pygame.K_ESCAPE: "Escape",  # Escape
+    pygame.K_i: "I",            # Remove enemy
+    pygame.K_o: "O",            # Spawn enemy
+    pygame.mouse.get_pressed()[0]: "LeftClick",  # Left Mouse Button
+    pygame.mouse.get_pressed()[2]: "RightClick", # Right Mouse Button
+}
+
 # define new function to export all parameters after a step for headless mode
 def export_all_params():
     params = {
-        'screen_width': screen_width,
-        'screen_height': screen_height,
+        #'screen_width': screen_width,
+        #'screen_height': screen_height,
         'player_position': player.position,
         'player_health': player.health,
         'player_kills': player.kills,
-        'player_arrowcount': player.arrowcount,
+        #'player_arrowcount': player.arrowcount,
         'enemies': [{'position': (enemy.x, enemy.y), 'health': enemy.health} for enemy in enemies],
         'wave': wave,
         'score': score
     }
+    return json.dumps(params, indent=4)
 
 snowflakes = []
 for _ in range(100):  # Create 100 snowflakes
@@ -619,7 +633,7 @@ while run:
         if not GUI_ENABLED:
             # Export parameters for headless mode
             if current_time - last_export_time >= print_interval:
-                export_all_params()
+                print(export_all_params())
                 last_export_time = current_time
 
     if status == "death_screen":
