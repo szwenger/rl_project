@@ -1,6 +1,8 @@
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
+import math
+import pygame # Not sure if I want to keep this import, but it might be needed for now ... headless mode /w pyamge not working yet
 
 import sys
 import os
@@ -24,8 +26,26 @@ class KnightsFuryEnv(gym.Env):
         self.enemies = [SmallGoblin(self.field)]
 
         # Define action and observation space
-        # Actions: 0=Idle, 1=Up, 2=Down, 3=Left, 4=Right, 5=Attack
-        self.action_space = spaces.Discrete(6)
+        # Actions:
+        # 0=Idle
+        # 1=Move Up
+        # 2=Move Up-Right
+        # 3=Move Right
+        # 4=Move Down-Right
+        # 5=Move Down
+        # 6=Move Down-Left
+        # 7=Move Left
+        # 8=Move Up-Left
+        # 9=Attack Up
+        # 10=Attack Up-Right
+        # 11=Attack Right
+        # 12=Attack Down-Right
+        # 13=Attack Down
+        # 14=Attack Down-Left
+        # 15=Attack Left
+        # 16=Attack Up-Left
+
+        self.action_space = spaces.Discrete(17)
 
         # Observation: player x/y, player HP, enemy x/y/distance/hp for first N enemies (padded)
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
@@ -37,16 +57,24 @@ class KnightsFuryEnv(gym.Env):
         player_y = self.player.y / self.field.sidelength
         player_hp = self.player.health
 
-        enemy = self.enemies[0]
-        enemy_x = enemy.x / self.field.sidelength
-        enemy_y = enemy.y / self.field.sidelength
-        enemy_hp = enemy.health
-        dx = enemy_x - player_x
-        dy = enemy_y - player_y
-        dist = np.sqrt(dx ** 2 + dy ** 2)
+        # Handle empty enemies list
+        if len(self.enemies) > 0:
+            enemy = self.enemies[0]
+            enemy_x = enemy.x / self.field.sidelength
+            enemy_y = enemy.y / self.field.sidelength
+            enemy_hp = enemy.health
+            dx = enemy_x - player_x
+            dy = enemy_y - player_y
+            dist = np.sqrt(dx**2 + dy**2)
+        else:
+            enemy_x = enemy_y = enemy_hp = dx = dy = dist = 0.0
 
-        obs = np.array([player_x, player_y, player_hp, enemy_x, enemy_y, enemy_hp, dx, dy, dist, 0.0], dtype=np.float32)
-        return obs
+        return np.array([
+            player_x, player_y, player_hp,
+            enemy_x, enemy_y, enemy_hp,
+            dx, dy, dist,
+            0.0  # Additional placeholder for future use
+        ], dtype=np.float32)
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -56,40 +84,86 @@ class KnightsFuryEnv(gym.Env):
         return self._get_obs(), {}
 
     def step(self, action):
-        # Process movement
-        dx, dy = 0, 0
-        if action == 1: dy = -1  # Up
-        elif action == 2: dy = 1   # Down
-        elif action == 3: dx = -1  # Left
-        elif action == 4: dx = 1   # Right
+        reward = 0.0
+        terminated = False
+        truncated = False
+        info = {}
 
-        if dx != 0 or dy != 0:
+        # Movement handling for actions 1-8
+        if 1 <= action <= 8:
+            # Define movement directions (8 directions)
+            dirs = [
+                (0, -1),   # Up
+                (1, -1),   # Up-Right
+                (1, 0),    # Right
+                (1, 1),    # Down-Right
+                (0, 1),    # Down
+                (-1, 1),   # Down-Left
+                (-1, 0),   # Left
+                (-1, -1)   # Up-Left
+            ]
+            dx, dy = dirs[action - 1]
+            # Normalize direction to prevent faster diagonal movement
+            length = math.hypot(dx, dy)
+            if length > 0:
+                dx /= length
+                dy /= length
+            # Update player position with bounds checking
             self.player.x = np.clip(self.player.x + dx * self.player.movespeed, 0, self.field.sidelength - self.player.size[0])
             self.player.y = np.clip(self.player.y + dy * self.player.movespeed, 0, self.field.sidelength - self.player.size[1])
             self.player.rect.topleft = (self.player.x, self.player.y)
-            self.player.middle = (self.player.x + self.player.size[0] / 2, self.player.y + self.player.size[1] / 2)
+            self.player.middle = (self.player.x + self.player.size[0]/2, self.player.y + self.player.size[1]/2)
 
-        # Process attack
-        if action == 5:
-            hit = self.player.check_hit(pygame.Surface(self.field.size), self.enemies)
-            for i in hit:
-                self.enemies[i].health -= 1
+        # Attack handling for actions 9-16
+        if 9 <= action <= 16:
+            attack_dir = action - 9
+            # Define attack directions (8 directions)
+            dirs = [
+                (0, -1),   # Attack Up
+                (1, -1),   # Attack Up-Right
+                (1, 0),    # Attack Right
+                (1, 1),    # Attack Down-Right
+                (0, 1),    # Attack Down
+                (-1, 1),   # Attack Down-Left
+                (-1, 0),   # Attack Left
+                (-1, -1)   # Attack Up-Left
+            ]
+            dx, dy = dirs[attack_dir]
+            # Calculate target position (adjust distance as needed)
+            target_x = self.player.middle[0] + dx * 50
+            target_y = self.player.middle[1] + dy * 50
+            # Perform attack
+            hit = self.player.check_hit_headless(pygame.Surface(self.field.size), self.enemies, (target_x, target_y))
+            for idx in hit:
+                if idx < len(self.enemies):
+                    self.enemies[idx].health -= 1
 
-        # Remove dead enemies
-        self.enemies = [e for e in self.enemies if e.health > 0]
-
-        # Update enemies
+        # Update enemies and check for player damage
         for enemy in self.enemies:
             enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
             if enemy.hitplayer:
                 self.player.health -= 1
                 enemy.hitplayer = False
 
-        terminated = self.player.health <= 0
-        reward = 1.0 if len(self.enemies) == 0 else -0.01
-        info = {}
+        # Remove dead enemies
+        self.enemies = [e for e in self.enemies if e.health > 0]
 
-        return self._get_obs(), reward, terminated, False, info
+        # Terminate episode if player is dead or all enemies are defeated
+        terminated = self.player.health <= 0 or len(self.enemies) == 0
+
+        # Reward structure
+        if terminated:
+            if len(self.enemies) == 0:
+                reward = 10.0  # Positive reward for defeating all enemies
+            else:
+                reward = -10.0  # Negative reward for player death
+        else:
+            reward = -0.01  # Small penalty per step
+
+        # Observation with safety check for empty enemies list
+        obs = self._get_obs()
+
+        return obs, reward, terminated, truncated, info
 
     def render(self):
         if self.render_mode == "human":

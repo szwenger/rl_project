@@ -125,6 +125,26 @@ class Player:
         # Return the list of hit enemies
         return hit
 
+    def check_hit_headless(self, screen, enemies: list, target_pos: tuple):
+        """
+        Checks for hits on enemies in a headless environment by attacking towards a target position.
+        """
+        hit = []
+        width = self.size[0] * 3
+        height = self.size[1]
+        # Calculate attack corners based on the enemy's position instead of the mouse
+        corners = self.calculate_corners(target_pos, width, height)
+
+        # A dummy surface is still required for the collision check logic
+        surface = pygame.Surface(screen.get_size())
+        attack_range = pygame.draw.polygon(surface, (0, 0, 0), corners)
+
+        # Check for collision with each enemy
+        for idx_enemy, enemy in enumerate(enemies):
+            if attack_range.colliderect(enemy.rect):
+                hit.append(idx_enemy)
+        return hit
+
     def attack(self, screen, enemies: list, mouse_pos: tuple, attacking_status: bool):
         if attacking_status:
             if self.attack_frame == 0:
