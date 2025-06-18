@@ -13,3 +13,6 @@ env = KnightsFuryEnv()
 
 model = PPO("MlpPolicy", env, verbose=1)
 model.learn(total_timesteps=10_000)
+
+policy = model.policy
+print("Policy:", policy)
