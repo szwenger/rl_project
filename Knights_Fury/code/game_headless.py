@@ -4,11 +4,10 @@
 #rescale Resolution fix --> rescale Original image
 #rescale hitboxes
 #player position + velocity
-
-
+import numpy as np
 # ---------- Import Modules and Libaries ----------
 
-import pygame, random, math, time
+import pygame, random, math, time, sys, os
 import json
 
 # Import custom modules
@@ -25,8 +24,14 @@ from field import Field
 from sidemenu import SideMenu
 #from debug import debug
 
+# ---------- Headless Mode / RL-Agent config  ----------
+import gymnasium as gym
+from gymnasium import spaces
+from stable_baselines3 import PPO
+
 # Headless Mode Implementation
-GUI_ENABLED = False # Set to True for headless mode, False for normal mode
+GUI_ENABLED = False # Set to False for headless mode, True for normal mode
+agent_mode = False # Set to True for RL-Agent mode, False for normal mode
 
 INPUT_VARS = {
 "W" : False,            # Up
@@ -41,6 +46,34 @@ INPUT_VARS = {
 
 if GUI_ENABLED:
     pygame.init() # Initialize Pygame
+
+# Inputs for headless mode
+input_keys = {
+    pygame.K_w: "W",            # Up
+    pygame.K_a: "A",            # Left
+    pygame.K_s: "S",            # Down
+    pygame.K_d: "D",            # Right
+    pygame.K_ESCAPE: "Escape",  # Escape
+    pygame.K_i: "I",            # Remove enemy
+    pygame.K_o: "O",            # Spawn enemy
+    pygame.mouse.get_pressed()[0]: "LeftClick",  # Left Mouse Button
+    pygame.mouse.get_pressed()[2]: "RightClick", # Right Mouse Button
+}
+
+# define new function to export all parameters after a step for headless mode
+def export_all_params():
+    params = {
+        #'screen_width': screen_width,
+        #'screen_height': screen_height,
+        'player_position': player.position,
+        'player_health': player.health,
+        'player_kills': player.kills,
+        #'player_arrowcount': player.arrowcount,
+        'enemies': [{'position': (enemy.x, enemy.y), 'health': enemy.health} for enemy in enemies],
+        'wave': wave,
+        'score': score
+    }
+    return json.dumps(params, indent=4)
 
 # ---------- Set Game Icon and Title ----------
 
@@ -178,34 +211,6 @@ def snap_rotate_image(source_pos, target_pos, image):
 
     return image_rotated
 
-# Inputs for headless mode
-input_keys = {
-    pygame.K_w: "W",            # Up
-    pygame.K_a: "A",            # Left
-    pygame.K_s: "S",            # Down
-    pygame.K_d: "D",            # Right
-    pygame.K_ESCAPE: "Escape",  # Escape
-    pygame.K_i: "I",            # Remove enemy
-    pygame.K_o: "O",            # Spawn enemy
-    pygame.mouse.get_pressed()[0]: "LeftClick",  # Left Mouse Button
-    pygame.mouse.get_pressed()[2]: "RightClick", # Right Mouse Button
-}
-
-# define new function to export all parameters after a step for headless mode
-def export_all_params():
-    params = {
-        #'screen_width': screen_width,
-        #'screen_height': screen_height,
-        'player_position': player.position,
-        'player_health': player.health,
-        'player_kills': player.kills,
-        #'player_arrowcount': player.arrowcount,
-        'enemies': [{'position': (enemy.x, enemy.y), 'health': enemy.health} for enemy in enemies],
-        'wave': wave,
-        'score': score
-    }
-    return json.dumps(params, indent=4)
-
 snowflakes = []
 for _ in range(100):  # Create 100 snowflakes
     flake = {
@@ -243,6 +248,128 @@ options = Options(screen, screen_width, screen_height) # Create Options Object
 
 last_export_time = 0  # Initialize last export time for headless mode
 print_interval = 1000 // 3 # Export every 1/3 second (300ms)
+
+# ---------- Gymnasium Environment Wrapper ----------
+class KnightsFuryEnv(gym.Env):
+    metadata = {"render_modes": ["human", "headless"], "render_fps": 60}
+
+    def __init__(self, render_mode=None):
+        super().__init__()
+        self.render_mode = render_mode
+
+        # Initialize game components
+        global field, player, enemies, wave, score
+        field = Field()
+        player = Player(field)
+        enemies = [SmallGoblin(field)]
+        wave = 1
+        score = 0
+
+        # Define action space (discrete actions: movement and attack)
+        self.action_space = spaces.Discrete(17)
+
+        # Define observation space
+        self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
+
+    def _get_obs(self):
+        player_x = player.x / field.sidelength
+        player_y = player.y / field.sidelength
+        player_hp = player.health
+
+        if enemies:
+            enemy = enemies[0]
+            enemy_x = enemy.x / field.sidelength
+            enemy_y = enemy.y / field.sidelength
+            enemy_hp = enemy.health
+            dx = enemy_x - player_x
+            dy = enemy_y - player_y
+            dist = math.sqrt(dx**2 + dy**2)
+        else:
+            enemy_x = enemy_y = enemy_hp = dx = dy = dist = 0.0
+
+        return np.array([
+            player_x, player_y, player_hp,
+            enemy_x, enemy_y, enemy_hp,
+            dx, dy, dist,
+            0.0  # Placeholder for future use
+        ], dtype=np.float32)
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)
+        global field, player, enemies, wave, score
+        field = Field()
+        player = Player(field)
+        enemies = [SmallGoblin(field)]
+        wave = 1
+        score = 0
+        return self._get_obs(), {}
+
+    def step(self, action):
+        reward = 0.0
+        terminated = False
+        truncated = False
+        info = {}
+
+        # Handle movement actions (1-8)
+        if 1 <= action <= 8:
+            dirs = [
+                (0, -1), (1, -1), (1, 0), (1, 1),
+                (0, 1), (-1, 1), (-1, 0), (-1, -1)
+            ]
+            dx, dy = dirs[action - 1]
+            length = math.hypot(dx, dy)
+            if length > 0:
+                dx /= length
+                dy /= length
+            player.x = max(0, min(player.x + dx * player.movespeed, field.sidelength - player.size[0]))
+            player.y = max(0, min(player.y + dy * player.movespeed, field.sidelength - player.size[1]))
+            player.rect.topleft = (player.x, player.y)
+            player.middle = (player.x + player.size[0] / 2, player.y + player.size[1] / 2)
+
+        # Handle attack actions (9-16)
+        if 9 <= action <= 16:
+            attack_dir = action - 9
+            dirs = [
+                (0, -1), (1, -1), (1, 0), (1, 1),
+                (0, 1), (-1, 1), (-1, 0), (-1, -1)
+            ]
+            dx, dy = dirs[attack_dir]
+            target_x = player.middle[0] + dx * 50
+            target_y = player.middle[1] + dy * 50
+            hit = player.check_hit_headless(None, enemies, (target_x, target_y))
+            for idx in hit:
+                if idx < len(enemies):
+                    enemies[idx].health -= 1
+
+        # Update enemies and check for player damage
+        for enemy in enemies:
+            enemy.update(player.position, player.rect, enemy.speed, enemies)
+            if enemy.hitplayer:
+                player.health -= 1
+                enemy.hitplayer = False
+
+        # Remove dead enemies
+        enemies[:] = [e for e in enemies if e.health > 0]
+
+        # Check termination conditions
+        terminated = player.health <= 0 or not enemies
+
+        # Reward structure
+        if terminated:
+            reward = 10.0 if not enemies else -10.0
+        else:
+            reward = -0.01
+
+        return self._get_obs(), reward, terminated, truncated, info
+
+    def render(self):
+        if self.render_mode == "human":
+            print("Rendering in human mode is not implemented yet.")
+        elif self.render_mode == "headless":
+            pass
+
+    def close(self):
+        pass
 
 
 # ---------- Load Textures ----------
@@ -322,6 +449,9 @@ while run:
                     start_time = time.time()
                     last_update = pygame.time.get_ticks()
                     pygame.mixer.music.fadeout(1000)
+                    if agent_mode:
+                        print("Agent overtakes now.")
+                        loaded_model = PPO.load(get_path("_models", "ppo_knights-fury_10000-timesteps"))
                     status = "running"
                 elif main_menu.options_rect.collidepoint(event.pos):
                     status = "options"

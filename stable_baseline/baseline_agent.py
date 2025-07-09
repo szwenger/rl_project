@@ -5,30 +5,37 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 import sys
 import os
 
-# Ensure the custom environment is in the Python path
 ENVIRONMENT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'gymnasium_env'))
 sys.path.append(ENVIRONMENT_PATH)
 
-from environment import KnightsFuryEnv_CONTINUOUS as KnightsFuryEnv # change depending on the model used
+#from environment import KnightsFuryEnv_CONTINUOUS as KnightsFuryEnv # change depending on the model used
+
+ENVIRONMENT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Knights_Fury\code'))
+sys.path.append(ENVIRONMENT_PATH)
+
+from game_headless import KnightsFuryEnv  # Import the custom environment
 
 # Create the KnightsFury environment from the custom module
 env = KnightsFuryEnv()
 
 # Create the model
-model = TD3(
+model = PPO(
     "MlpPolicy",
     env,
     verbose=1
 )
 
 # Train the model
-model.learn(total_timesteps=10_000)
+timesteps = 10_000  # Adjust the number of timesteps as needed
+model.learn(total_timesteps=timesteps)
 
 policy = model.policy
 print("Policy:", policy)
 
 # Save the model
-model.save("td3_knights_fury")
+model.save(f"ppo_knights-fury_{timesteps}-timesteps")
 
 # Load the model
 #loaded_model = TD3.load("td3_knights_fury", env=env)
+
+# Test the model
