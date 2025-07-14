@@ -1,846 +1,561 @@
-#--- To Do List ---
-#--> status
-#paths anpassen
-#rescale Resolution fix --> rescale Original image
-#rescale hitboxes
-#player position + velocity
-import numpy as np
-# ---------- Import Modules and Libaries ----------
+# --- Knights_Fury/code/game_headless.py ---
 
-import pygame, random, math, time, sys, os
-import json
-
-# Import custom modules
-from constants import * # Import all variables from variables.py -> this is stupid, we should have used a json file
-from main_menu import MainMenu
-from start_screen import Start_Screen
-from options import Options
-from death_screen import Death_Screen
-from cursor import Cursor
-from player import Player
-from arrow import Arrow
-from enemy import *
-from field import Field
-from sidemenu import SideMenu
-#from debug import debug
-
-# ---------- Headless Mode / RL-Agent config  ----------
+# ---------- Import Modules and Libraries ----------
 import gymnasium as gym
 from gymnasium import spaces
-from stable_baselines3 import PPO
+import numpy as np
+import pygame
+import random
+import math
+import time
+import sys
+import os
 
-# Headless Mode Implementation
-GUI_ENABLED = False # Set to False for headless mode, True for normal mode
-agent_mode = False # Set to True for RL-Agent mode, False for normal mode
+# --- Dynamically add game directories to sys.path ---
+# This ensures that the script can be run directly and from other files like baseline_agent.py
+CODE_PATH = os.path.dirname(__file__)
+GAME_PATH = os.path.abspath(os.path.join(CODE_PATH, '..'))
+sys.path.append(CODE_PATH)
 
-INPUT_VARS = {
-"W" : False,            # Up
-"A" : False,            # Left
-"S" : False,            # Down
-"D" : False,            # Right
-"LeftClick" : False,    # Left Mouse Button
-"RightClick" : False,   # Right Mouse Button
-"MouseX" : 0,           # Mouse X Position
-"MouseY" : 0,           # Mouse Y Position
-} # Dictionary to store input variables for headless mode
+# --- Import Game Components ---
+from constants import *
+from field import Field
+from player import Player
+from enemy import SmallGoblin, Orc, Ogre, archer
+from cursor import Cursor
+from start_screen import Start_Screen
+from main_menu import MainMenu
+from options import Options
+from death_screen import Death_Screen
+from sidemenu import SideMenu
 
-if GUI_ENABLED:
-    pygame.init() # Initialize Pygame
+# --- Stable Baselines3 for Agent Mode ---
+try:
+    from stable_baselines3 import PPO
+except ImportError:
+    PPO = None
+    print("Warning: stable_baselines3 not found. Agent mode will not be available.")
 
-# Inputs for headless mode
-input_keys = {
-    pygame.K_w: "W",            # Up
-    pygame.K_a: "A",            # Left
-    pygame.K_s: "S",            # Down
-    pygame.K_d: "D",            # Right
-    pygame.K_ESCAPE: "Escape",  # Escape
-    pygame.K_i: "I",            # Remove enemy
-    pygame.K_o: "O",            # Spawn enemy
-    pygame.mouse.get_pressed()[0]: "LeftClick",  # Left Mouse Button
-    pygame.mouse.get_pressed()[2]: "RightClick", # Right Mouse Button
+# ---------- Configuration ----------
+
+# ---------- Configuration ----------
+# Colors (R, G, B)
+RED = (255, 0, 0)
+BLUE = (0, 0, 255)
+GREEN = (0, 255, 0)
+WHITE = (255, 255, 255)
+BLACK = (0, 0, 0)
+
+# Master switch for GUI. Set to False for true headless training.
+# When running baseline_agent.py, it will instantiate the Env with render_mode="headless",
+# effectively bypassing the GUI initialization in the main block.
+GUI_ENABLED = True
+
+# Game state dictionary to manage modes and the agent model
+GAME_STATE = {
+    "agent_mode": True,
+    "agent_model": None,
+    "status": "start_screen", # "start_screen", "mainmenu", "options", "running", "death_screen"
+    "highscore": 0
 }
 
-# define new function to export all parameters after a step for headless mode
-def export_all_params():
-    params = {
-        #'screen_width': screen_width,
-        #'screen_height': screen_height,
-        'player_position': player.position,
-        'player_health': player.health,
-        'player_kills': player.kills,
-        #'player_arrowcount': player.arrowcount,
-        'enemies': [{'position': (enemy.x, enemy.y), 'health': enemy.health} for enemy in enemies],
-        'wave': wave,
-        'score': score
-    }
-    return json.dumps(params, indent=4)
+# ---------- Helper Classes and Functions ----------
 
-# ---------- Set Game Icon and Title ----------
-
-if GUI_ENABLED:
-    pygame.display.set_caption("Knight's Fury") # Set the window title
-    pygame.display.set_icon(game_icon) # Set the window icon
-
-# ---------- Screen ----------
-global screen_width, screen_height
-screen_width = 1280
-screen_height = 720
-
-class headless_screen:
-    def __init__(self, width, height):
-        self.width = width
-        self.height = height
+class DummyScreen:
+    """A minimal screen-like object for providing a size for headless collision checks."""
+    def __init__(self, size):
+        self._size = size
 
     def get_size(self):
-        return (self.width, self.height)
+        return self._size
 
-if GUI_ENABLED:
-    screen = pygame.display.set_mode((screen_width, screen_height),pygame.RESIZABLE) # Set the screen size
-else:
-    screen = headless_screen(screen_width, screen_height) # Set the screen size
+def map_input_to_action(keys, mouse_buttons, mouse_pos, player):
+    """Maps human keyboard/mouse input to the environment's discrete action space."""
+    # Attack action (1=LMB) has priority
+    if mouse_buttons[0]:
+        dx = mouse_pos[0] - player.middle[0]
+        dy = mouse_pos[1] - player.middle[1]
 
-if GUI_ENABLED:
-    pygame.mouse.set_visible(False) # Hide the mouse cursor
+        # atan2 gives angle in radians, convert to degrees. Y is inverted for pygame.
+        angle = math.degrees(math.atan2(-dy, dx))
 
-# ---------- Functions ----------
+        # Map angle to one of 8 attack directions (actions 9-16)
+        if -22.5 <= angle < 22.5:   return 11 # Right
+        if 22.5 <= angle < 67.5:    return 12 # Down-Right
+        if 67.5 <= angle < 112.5:   return 13 # Down
+        if 112.5 <= angle < 157.5:  return 14 # Down-Left
+        if 157.5 <= angle or angle < -157.5: return 15 # Left
+        if -157.5 <= angle < -112.5: return 16 # Up-Left
+        if -112.5 <= angle < -67.5: return 9  # Up
+        if -67.5 <= angle < -22.5:  return 10 # Up-Right
 
-drawn = [] # for archer arrows
+    # Movement actions (1-8)
+    up = keys[pygame.K_w]
+    down = keys[pygame.K_s]
+    left = keys[pygame.K_a]
+    right = keys[pygame.K_d]
 
-def update_all_for_resize(old_screen_width, old_screen_height, snowflakes: list):
-    global screen_width, screen_height
-    screen_width = old_screen_width
-    screen_height = old_screen_height
-    # Import all variables from variables.py
-    # Get new screen size
-    (new_screen_width, new_screen_height) = event.size
+    # Diagonal movement
+    if up and left: return 8 # Up-Left
+    if up and right: return 2 # Up-Right
+    if down and left: return 6 # Down-Left
+    if down and right: return 4 # Down-Right
 
-    # Keep 16:9 aspect ratio
-    # Calculate the aspect ratio dimensions
-    min_screenside = min(new_screen_width, new_screen_height * (16/9))
+    # Cardinal movement
+    if up: return 1 # Up
+    if down: return 5 # Down
+    if left: return 7 # Left
+    if right: return 3 # Right
 
-    # Calculate new screen size
-    if min_screenside < 144:
-        new_screen_width = 192
-        new_screen_height = 144
-        print("Screen too small")
-    else:
-        new_screen_width = int(round(min_screenside))
-        new_screen_height = int(round(min_screenside * (9/16)))
-        print("Screen resized to: ", new_screen_width, new_screen_height)
+    # No input
+    return 0 # Idle
 
-    # Set the screen size if it's different from the current size
-    if new_screen_width != screen_width or new_screen_height != screen_height:
-        screen = pygame.display.set_mode((new_screen_width, new_screen_height), pygame.RESIZABLE)
-        screen_width = new_screen_width
-        screen_height = new_screen_height
-
-    main_menu.update_for_resize(screen_width, screen_height)
-    cursor.update_for_resize(screen_height)
-
-    # Update field and sidemenu size
-    old_fieldlength = field.sidelength
-    field.update_for_resize(screen_height)
-    new_fieldlength = field.sidelength
-
-    start_screen.update_for_resize(screen_width, screen_height, snowflakes)
-    sidemenu.update_for_resize(screen_width, screen_height)
-    death_screen.update_for_resize(new_fieldlength)
-    cursor.update_for_resize(screen_height)
-
-    # Update player and enemy size and position
-    player.update_for_resize(old_fieldlength, new_fieldlength)
-
-    # Update enemy position and speed
-    for enemy in enemies:
-        enemy.update_for_resize(field, old_fieldlength, screen_width)
-        if isinstance(enemy, archer):
-            for enemy_arrow in enemy.arrows:
-                enemy_arrows.update_for_resize(field.sidelength)
-
-    for i in range(0, 9, 1):
-        sword_sprites[i] = pygame.transform.scale(sword_sprites[i], (player.size[0] * (5/2), player.size[1] * (5/2)))
-
-    options.update_for_resize(screen_width, screen_height, snowflakes)
-
-    for player_arrow in player.arrows:
-        player_arrow.update_for_resize(field.sidelength)
-
-    old_screen_width = screen_width
-    old_screen_height = screen_height
-
-# Function to rotate an image to a target position   
 def rotate_image(source_pos, target_pos, image):
-    # Calculate the angle between the source and the target
+    # ... (copy the function from your old game file) ...
     source_pos_vector = pygame.math.Vector2(source_pos)
     target_pos_vector = pygame.math.Vector2(target_pos)
     direction = target_pos_vector - source_pos_vector
     angle = math.degrees(math.atan2(-direction.y, direction.x))
-
-    # Create a new surface with the same dimensions as the original image
-    image_rotated = pygame.Surface(image.get_size(), pygame.SRCALPHA)
-
-    # Rotate the image
     rotated_image = pygame.transform.rotate(image, angle)
+    new_rect = rotated_image.get_rect(center=image.get_rect(center=source_pos).center)
+    return rotated_image
 
-    # Blit the rotated image onto the new surface, centered
-    rect = rotated_image.get_rect(center=image_rotated.get_rect().center)
-    image_rotated.blit(rotated_image, rect)
-
-    return image_rotated
-
-# define new function for snapping to 8-dir image rotation
 def snap_rotate_image(source_pos, target_pos, image):
-    # Calculate the angle between the source and the target
+    # ... (copy the function from your old game file) ...
     source_pos_vector = pygame.math.Vector2(source_pos)
     target_pos_vector = pygame.math.Vector2(target_pos)
     direction = target_pos_vector - source_pos_vector
     angle = math.degrees(math.atan2(-direction.y, direction.x))
-
-    # Snap the angle to the nearest 45 degrees
     snapped_angle = round(angle / 45) * 45
-
-    # Create a new surface with the same dimensions as the original image
-    image_rotated = pygame.Surface(image.get_size(), pygame.SRCALPHA)
-
-    # Rotate the image
     rotated_image = pygame.transform.rotate(image, snapped_angle)
-
-    # Blit the rotated image onto the new surface, centered
-    rect = rotated_image.get_rect(center=image_rotated.get_rect().center)
-    image_rotated.blit(rotated_image, rect)
-
-    return image_rotated
-
-snowflakes = []
-for _ in range(100):  # Create 100 snowflakes
-    flake = {
-        'x': random.randint(0, screen_width),  # Random x-coordinate
-        'y': random.randint(0, screen_height),  # Random y-coordinate
-        'size': random.randint(1, 3),  # Random size
-        'speed': random.randint(1, 3),  # Random speed
-    }
-    snowflakes.append(flake)
-
-# ---------- Waves ----------
-
-wave = 1
-enemycount = 3
-score = 0
-
-# ---------- Create Objects ----------
-
-if GUI_ENABLED:
-    start_screen = Start_Screen(screen, screen_width, screen_height) # Create Start Screen Object
-    main_menu = MainMenu(screen_width, screen_height) # Create MainMenu Object
-    cursor = Cursor() # Create Cursor Object
-
-field = Field() # Create Field Object
-if GUI_ENABLED:
-    sidemenu = SideMenu(screen_width, screen_height) # Create SideMenu Object
-
-enemies = [SmallGoblin(field)for i in range(enemycount)]  #Create list of enemies
-
-#enemies = [archer(field), Orc(field), Ogre(field), SmallGoblin(field)]
-player = Player(field) # Create Player Object
-
-death_screen = Death_Screen(screen, player, field) # Create Death Screen Object
-options = Options(screen, screen_width, screen_height) # Create Options Object
-
-last_export_time = 0  # Initialize last export time for headless mode
-print_interval = 1000 // 3 # Export every 1/3 second (300ms)
+    return rotated_image
 
 # ---------- Gymnasium Environment Wrapper ----------
+
 class KnightsFuryEnv(gym.Env):
+    """
+    Gymnasium environment for Knight's Fury.
+    This class encapsulates the core game logic, making it independent of the GUI.
+    """
     metadata = {"render_modes": ["human", "headless"], "render_fps": 60}
 
-    def __init__(self, render_mode=None):
+    def __init__(self, render_mode="headless", ui_elements=None):
         super().__init__()
+        assert render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
 
-        # Initialize game components
-        global field, player, enemies, wave, score
-        field = Field()
-        player = Player(field)
-        enemies = [SmallGoblin(field)]
-        wave = 1
-        score = 0
+        # UI elements are passed for rendering in human mode
+        self.ui = ui_elements if ui_elements else {}
 
-        # Define action space (discrete actions: movement and attack)
+        # --- Action and Observation Spaces ---
+        # 0=Idle, 1-8=Move, 9-16=Attack
         self.action_space = spaces.Discrete(17)
-
-        # Define observation space
+        # Obs: [player_x, player_y, player_hp, enemy_x, enemy_y, enemy_hp, dx, dy, dist, wave] (normalized)
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
 
-    def _get_obs(self):
-        player_x = player.x / field.sidelength
-        player_y = player.y / field.sidelength
-        player_hp = player.health
+        # --- Game State ---
+        self.field = Field()
+        self.player = Player(self.field)
+        self.enemies = []
+        self.wave = 0
+        self.score = 0
+        self.start_time = time.time()
+        self.player_attack_cooldown = 500  # ms
+        self.last_player_attack = 0
 
-        if enemies:
-            enemy = enemies[0]
-            enemy_x = enemy.x / field.sidelength
-            enemy_y = enemy.y / field.sidelength
-            enemy_hp = enemy.health
-            dx = enemy_x - player_x
-            dy = enemy_y - player_y
-            dist = math.sqrt(dx**2 + dy**2)
+        # --- Rendering and Collision Surfaces ---
+        self.screen = None
+        self.clock = None
+        self._collision_surface = None
+        if self.render_mode == "human":
+            # If rendering, use the main screen passed via ui_elements
+            self.screen = self.ui.get("screen")
+            self.clock = pygame.time.Clock()
+            self._collision_surface = self.screen
         else:
-            enemy_x = enemy_y = enemy_hp = dx = dy = dist = 0.0
+            # For headless mode, create a dummy surface for collision checks
+            self._collision_surface = pygame.Surface(self.field.size)
+
+    def _get_obs(self):
+        f_len = self.field.sidelength
+        px_norm = self.player.x / f_len
+        py_norm = self.player.y / f_len
+        php_norm = self.player.health / getattr(self.player, 'max_health', 1)
+
+        # Use the closest enemy for the observation
+        closest_enemy = self._get_closest_enemy()
+        if closest_enemy:
+            ex_norm = closest_enemy.x / f_len
+            ey_norm = closest_enemy.y / f_len
+            ehp_norm = closest_enemy.health / getattr(closest_enemy, 'max_health', 1)
+            dx = ex_norm - px_norm
+            dy = ey_norm - py_norm
+            dist = math.hypot(dx, dy)
+        else:
+            ex_norm, ey_norm, ehp_norm, dx, dy, dist = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
         return np.array([
-            player_x, player_y, player_hp,
-            enemy_x, enemy_y, enemy_hp,
+            px_norm, py_norm, php_norm,
+            ex_norm, ey_norm, ehp_norm,
             dx, dy, dist,
-            0.0  # Placeholder for future use
+            self.wave / 10.0 # Normalize wave number assuming it won't exceed 10 in a typical run
         ], dtype=np.float32)
 
-    def reset(self, seed=None, options=None):
+    def _get_closest_enemy(self):
+        if not self.enemies:
+            return None
+        return min(self.enemies, key=lambda e: math.hypot(e.x - self.player.x, e.y - self.player.y))
+
+    def _spawn_wave(self):
+        self.wave += 1
+        enemy_count = 1 + self.wave # Simple scaling
+        self.enemies = [SmallGoblin(self.field) for _ in range(enemy_count)]
+
+        # Set max_health for normalization
+        if not hasattr(self.player, 'max_health'): self.player.max_health = self.player.health
+        for e in self.enemies:
+            if not hasattr(e, 'max_health'): e.max_health = e.health
+
+        print(f"Wave {self.wave} started with {len(self.enemies)} enemies.")
+
+
+    def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        global field, player, enemies, wave, score
-        field = Field()
-        player = Player(field)
-        enemies = [SmallGoblin(field)]
-        wave = 1
-        score = 0
+        self.field = Field()
+        self.player = Player(self.field)
+        self.player.max_health = 1 # Set initial max health
+        self.wave = 0
+        self.score = 0
+        self.start_time = time.time()
+        self.last_player_attack = 0
+
+        self._spawn_wave()
+
         return self._get_obs(), {}
 
     def step(self, action):
-        reward = 0.0
+        reward = -0.01 # Small penalty for each step to encourage action
         terminated = False
-        truncated = False
-        info = {}
+        truncated = False # Not used, but part of the API
 
-        # Handle movement actions (1-8)
+        # --- Action Handling ---
+        # 1-8: Movement
         if 1 <= action <= 8:
-            dirs = [
-                (0, -1), (1, -1), (1, 0), (1, 1),
-                (0, 1), (-1, 1), (-1, 0), (-1, -1)
-            ]
+            dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
             dx, dy = dirs[action - 1]
             length = math.hypot(dx, dy)
             if length > 0:
                 dx /= length
                 dy /= length
-            player.x = max(0, min(player.x + dx * player.movespeed, field.sidelength - player.size[0]))
-            player.y = max(0, min(player.y + dy * player.movespeed, field.sidelength - player.size[1]))
-            player.rect.topleft = (player.x, player.y)
-            player.middle = (player.x + player.size[0] / 2, player.y + player.size[1] / 2)
+            self.player.x = np.clip(self.player.x + dx * self.player.movespeed, 0, self.field.sidelength - self.player.size[0])
+            self.player.y = np.clip(self.player.y + dy * self.player.movespeed, 0, self.field.sidelength - self.player.size[1])
+            self.player.rect.topleft = (self.player.x, self.player.y)
+            self.player.middle = (self.player.x + self.player.size[0]/2, self.player.y + self.player.size[1]/2)
+            self.player.position = (self.player.x, self.player.y)
 
-        # Handle attack actions (9-16)
-        if 9 <= action <= 16:
-            attack_dir = action - 9
-            dirs = [
-                (0, -1), (1, -1), (1, 0), (1, 1),
-                (0, 1), (-1, 1), (-1, 0), (-1, -1)
-            ]
-            dx, dy = dirs[attack_dir]
-            target_x = player.middle[0] + dx * 50
-            target_y = player.middle[1] + dy * 50
-            hit = player.check_hit_headless(None, enemies, (target_x, target_y))
-            for idx in hit:
-                if idx < len(enemies):
-                    enemies[idx].health -= 1
+        # 9-16: Attack
+        elif 9 <= action <= 16:
+            current_time = int(time.time() * 1000)
+            if current_time - self.last_player_attack >= self.player_attack_cooldown:
+                self.last_player_attack = current_time
+                dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+                dx, dy = dirs[action - 9]
 
-        # Update enemies and check for player damage
-        for enemy in enemies:
-            enemy.update(player.position, player.rect, enemy.speed, enemies)
+                # Calculate target position for headless hit check
+                target_x = self.player.middle[0] + dx * self.player.sword_size
+                target_y = self.player.middle[1] + dy * self.player.sword_size
+
+                hit_indices = self.player.check_hit_headless(self._collision_surface, self.enemies, (target_x, target_y))
+
+                for idx in hit_indices:
+                    if idx < len(self.enemies):
+                        self.enemies[idx].health -= 1
+                        reward += 0.5 # Reward for hitting an enemy
+
+        # --- Update Game World ---
+        # Update enemies (movement, attacking player)
+        for enemy in self.enemies:
+            enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
             if enemy.hitplayer:
-                player.health -= 1
+                self.player.health -= 1
+                reward -= 1.0 # Penalty for getting hit
                 enemy.hitplayer = False
 
         # Remove dead enemies
-        enemies[:] = [e for e in enemies if e.health > 0]
+        dead_enemies = [e for e in self.enemies if e.health <= 0]
+        if dead_enemies:
+            reward += 2.0 * len(dead_enemies) # Reward for each kill
+            self.player.kills += len(dead_enemies)
+            self.score = self.player.kills * self.wave
+            self.enemies = [e for e in self.enemies if e.health > 0]
 
-        # Check termination conditions
-        terminated = player.health <= 0 or not enemies
+        # --- Check for End Conditions ---
+        if self.player.health <= 0:
+            terminated = True
+            reward = -10.0 # Large penalty for dying
 
-        # Reward structure
-        if terminated:
-            reward = 10.0 if not enemies else -10.0
-        else:
-            reward = -0.01
+        # --- Wave Progression ---
+        if not self.enemies and not terminated:
+            reward += 10.0 # Large reward for clearing a wave
+            self._spawn_wave()
 
-        return self._get_obs(), reward, terminated, truncated, info
+        obs = self._get_obs()
+        return obs, reward, terminated, truncated, {}
 
     def render(self):
-        if self.render_mode == "human":
-            print("Rendering in human mode is not implemented yet.")
-        elif self.render_mode == "headless":
-            pass
+        if self.render_mode != "human":
+            return
+
+        # --- Drawing Logic (only in human mode) ---
+        self.field.draw(self.screen) # This should draw the background texture
+
+        # Draw enemies with their textures
+        for enemy in self.enemies:
+            # This is a simplified version. You'll need to adapt it
+            # if different enemies have different images.
+            # Let's assume a mapping exists or use a default.
+            if isinstance(enemy, Ogre): img = ogre_img
+            elif isinstance(enemy, Orc): img = orc_img
+            elif isinstance(enemy, archer): img = archer_img
+            else: img = enemy_goblin_img # Default
+
+            # Rotate the enemy image to the player position
+            scaled_img = pygame.transform.scale(img, enemy.size)
+            rotated_img = rotate_image(enemy.middle, self.player.middle, scaled_img)
+            self.screen.blit(rotated_img, enemy.rect.topleft)
+
+        # Draw player with texture
+        # Note: Player animation logic (moving vs still) needs to be tracked in the env
+        # For now, let's just draw the still sprite.
+        rotated_player_img = snap_rotate_image(self.player.middle, pygame.mouse.get_pos(), knight_still_sprite)
+        self.screen.blit(rotated_player_img, self.player.rect.topleft)
+
+        # Manual attacking still needs to be handled for human mode
+        # This is a bit tricky since the `step` function now drives attacks.
+        # We can add a simple visual effect for attacking.
+        if self.player.attacking: # You'll need to add this flag to the player
+            # Draw a simple attack flash or effect
+            pygame.draw.circle(self.screen, (255, 255, 0), self.player.middle, self.player.sword_size, 3)
+
+        # Draw UI
+        if self.ui.get("sidemenu"):
+            elapsed_time = int(time.time() - self.start_time)
+            self.ui["sidemenu"].draw(self.screen)
+            self.ui["sidemenu"].draw_info(self.screen, self.player.health, self.player.kills, elapsed_time,
+                                          self.player.arrowcount, self.wave, self.score, GAME_STATE["highscore"])
+
+        if self.ui.get("cursor"):
+            self.ui["cursor"].draw(self.screen)
+
+        pygame.display.flip()
+        self.clock.tick(self.metadata["render_fps"])
 
     def close(self):
+        # In this integrated model, pygame.quit() is handled by the main script
         pass
 
 
-# ---------- Load Textures ----------
+# ---------- Main Game Execution Block ----------
+if __name__ == "__main__":
 
-for i in range (0, 9, 1):
-    sword_sprites[i] = pygame.transform.scale(sword_sprites[i], (player.size[0]*(5/2), player.size[1]*(5/2)))
-# field_image = field.load_background(background_1_img) # Load Background Image
-# player_texture = player.load_texture(player_still_img) # Load Player Image
+    # --- Initialization ---
+    screen = None
+    ui_elements = {}
 
-# ---------- Main Loop ----------
-f = open(get_path("_resources", "highscore.txt"), "r")
-highscore = max(int(line.strip()) for line in f.readlines()) #Aktueller Highscore
-f.close()
-
-opened_game = pygame.time.get_ticks()
-run = True
-global status
-if GUI_ENABLED:
-    status = "start_screen"
-else:
-    status = "running"
-
-while run:
-    # Limit frame rate
-    pygame.time.Clock().tick(FPS)
-    
-    if status == "start_screen":
-        start_screen.draw(screen, snowflakes, opened_game, pygame.time.get_ticks()) # Draw Start Screen
-        cursor.draw(screen)
-
-        # Music
-        if pygame.mixer.music.get_busy() == False:
-            pygame.mixer.music.load(get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Den_(Regular).wav"))
-            pygame.mixer.music.play(-1)
-
-        # --- Event handler - Start Screen ---
-
-        old_screen_width = screen_width
-        old_screen_height = screen_height
-        for event in pygame.event.get():
-            if event.type == pygame.VIDEORESIZE:
-                update_all_for_resize(old_screen_width, old_screen_height, snowflakes)
-
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if start_screen.rect.collidepoint(event.pos):
-                    status = "mainmenu"
-
-            # Quit Game
-            if event.type == pygame.QUIT:
-                run = False
-
-        if pygame.time.get_ticks() - opened_game > 10000:
-            status = "mainmenu"
-    
-    if status == "mainmenu":
-        menu_shown = pygame.time.get_ticks()
-        # Draw Main Menu
-        main_menu.draw(screen, menu_shown, opened_game) # Draw Main Menu
-        cursor.draw(screen)
-
-        # Music
-        if pygame.mixer.music.get_busy() == False:
-            pygame.mixer.music.load(get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Den_(Regular).wav"))
-            pygame.mixer.music.play(-1)
-
-        # --- Event handler - Main Menu ---
-
-        old_screen_width = screen_width
-        old_screen_height = screen_height
-        for event in pygame.event.get():
-            if event.type == pygame.VIDEORESIZE:
-                update_all_for_resize(old_screen_width, old_screen_height, snowflakes)
-
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if main_menu.start_rect.collidepoint(event.pos):
-                    started_game_from_mainmenu = True
-                    start_time = time.time()
-                    last_update = pygame.time.get_ticks()
-                    pygame.mixer.music.fadeout(1000)
-                    if agent_mode:
-                        print("Agent overtakes now.")
-                        loaded_model = PPO.load(get_path("_models", "ppo_knights-fury_10000-timesteps"))
-                    status = "running"
-                elif main_menu.options_rect.collidepoint(event.pos):
-                    status = "options"
-                elif main_menu.quit_rect.collidepoint(event.pos):
-                    run = False
-
-            # Quit Game
-            if event.type == pygame.QUIT:
-                run = False
-
-    if status == "running":
-
-        if GUI_ENABLED:
-            current_time = pygame.time.get_ticks() # Use pygame.time.get_ticks() for GUI mode
-        else:
-            current_time = int(time.time() * 1000) # Use time.time() for headless mode
-
-        # Music
-        if not pygame.mixer.music.get_busy() and GUI_ENABLED:
-            pygame.mixer.music.load(get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Dance_(Battle).wav"))
-            pygame.mixer.music.play(-1)
-
-        #Waves
-        if player.health <= 0:
-            f = open(get_path("_resources", "highscore.txt"), "a")
-            f.write(str(score) + "\n")
-            f.close()
-            print("You Died.")
-            print(f"Score: {player.kills * wave}")
-            if GUI_ENABLED:
-                pygame.image.save(screen, get_path("_images", "before_death_screen.png"))
-                death_screen.background = pygame.image.load(get_path("_images", "before_death_screen.png"))
-                status = "death_screen"
-            else:
-                run = False
-
-        if player.kills >= 999:
-            print("You Win!")
-            run = False
-
-        if len(enemies) == 0: #Check if all enemies are defeated
-            print("Wave", wave)
-            enemies = [SmallGoblin(field)for i in range(round((enemycount/2))*wave)]+ [Orc(field)for i in range(wave)]
-            if wave == 0:
-                enemies = [SmallGoblin(field)for i in range(enemycount)]
-            if wave % 5 == 0:
-                enemies = enemies + [Ogre(field)for i in range(round(wave/2))]
-            if wave >= 5:
-                player.health = 2
-            if wave == 3:
-                enemies.append(Ogre(field))
-            if wave > 3:
-                enemies = enemies + [archer(field)for i in range(round(wave/2))]
-            wave +=1 #Increase wave count
-            enemycount += 1 #Increase enemy count
-
-        if GUI_ENABLED:
-            key = pygame.key.get_pressed()
-        else:
-            key = None
-
-        ''' Button Mapping regarding pygame:
-        1: Left Mouse Button
-        2: Middle Mouse Button (Scroll Wheel)
-        3: Right Mouse Button
-        4: Scroll Wheel Up
-        5: Scroll Wheel Down
-        6: Extra Mouse Button 1 (if available)
-        7: Extra Mouse Button 2 (if available)
-        '''
-
-        old_screen_width = screen_width
-        old_screen_height = screen_height
-
-
-        for event in pygame.event.get():
-            # Resize Window Event
-            if event.type == pygame.VIDEORESIZE:
-                update_all_for_resize(old_screen_width, old_screen_height, snowflakes)
-
-            # Quit Game - Close Window
-            if event.type == pygame.QUIT:
-                run = False
-
-            # Spawn and remove enemies for testing - I and O
-            elif event.type == pygame.KEYDOWN:  # Ein Tastendruck-Ereignis
-                if event.key == pygame.K_i:  # Die Taste "i" wurde gedrückt
-                    if enemies:  # Überprüft, ob die Liste nicht leer ist
-                        enemies.pop(0)  # Entfernt das erste Element aus der Liste
-
-                elif event.key == pygame.K_o:  # Die Taste "o" wurde gedrückt
-                    enemies.append(SmallGoblin(field))  # Fügt einen neuen Feind zur Liste hinzu
-                    enemies.append(SmallGoblin(field))  # Fügt einen weiteren neuen Feind zur Liste hinzu
-                    enemies.append(Orc(field))  # Fügt einen weiteren neuen Feind zur Liste hinzu
-
-                elif event.key == pygame.K_ESCAPE:
-                    status = "mainmenu"
-
-            # Attack - Left Mouse Button
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:
-                    if player.last_hit + 500 < current_time:
-                        player.attacking = True
-                elif event.button == 3:
-                    if player.last_hit + 500 < current_time:
-                        if player.arrowcount >0:
-                            player.arrowcount -=1
-                            angle = player.calculate_angle(cursor.get_position())
-                            arrow_current_image = rotate_image(player.middle, cursor.get_position(), arrow_img)
-                            shot_arrow = Arrow(player.middle[0], player.middle[1], angle, 10, 1, arrow_current_image, field)
-                            player.arrows.append(shot_arrow)
-                        else:
-                            print("Out of Arrows!")
-                    player.last_hit = pygame.time.get_ticks()
-
-
-        # --- Main Game Logic ---
-        if GUI_ENABLED:
-            field.draw(screen) # Draw Background
-        player.move(field) # Move Player
-
-        # Check if player is moving
-        if player.position != player.last_position:
-            player.moving = True
-        else:
-            player.moving = False
-
-        player.last_position = player.position
-
-        # Rotate the image
-        def rotate_image_attack_animation(image, angle):
-            return pygame.transform.rotate(image, angle + 180)
-
-        # Attack Animation
-        if player.attacking:
-            if GUI_ENABLED:
-                # Calculate the angle between the player and the cursor
-                angle = player.calculate_angle(cursor.get_position())
-
-                # Rotate the image
-                rotated_image = rotate_image_attack_animation(sword_sprites[player.attack_frame], angle)
-
-                # Display the image
-                screen.blit(rotated_image, (round(player.rect.topleft[0] - player.size[0]), round(player.rect.topleft[1] - player.size[1])))
-
-            # Check for enemy collision
-            if player.attack_frame == 4:
-                hit_enemy_indices = player.check_hit(screen, enemies)
-                for idx in reversed(hit_enemy_indices):
-                    if GUI_ENABLED:
-                        sword_hit_sound = random.choice(player_sword_hit)
-                        sword_hit_sound.play()
-                    enemies[idx].health -= 1
-                    if enemies[idx].health <= 0:
-                        if enemies[idx].__class__ == archer:
-                            player.arrowcount += 3
-                        enemies.pop(idx)
-                        player.kills += 1
-                        score = player.kills*wave
-                        print("Kills: ", player.kills)
-                if not hit_enemy_indices and GUI_ENABLED:  # If the list is empty, no enemies were hit
-                    missed_enemy = random.choice(player_sword_miss)
-                    missed_enemy.play()
-                print("Player Attack")
-                player.attacking = True
-                if GUI_ENABLED:
-                    player.last_hit = pygame.time.get_ticks()
-                else:
-                    player.last_hit = current_time
-
-            # Update the attack frame
-            player.attack_frame += 1
-
-            # Reset the attack frame and stop attacking after the last frame
-            if player.attack_frame == 9:
-                player.attack_frame = 0
-                player.attacking = False
-
-        # Arrow Movement
-        for arrow in player.arrows:
-            arrow.move()
-            if GUI_ENABLED:
-                arrow.draw(screen)
-            if arrow.checkOffScreen(field.sidelength):
-                player.arrows.remove(arrow)
-            for enemy in enemies:
-                if arrow.check_Collision_enemy(enemy):
-                    player.arrows.remove(arrow)
-                    # if enemy.__class__ == archer:
-                    #     player.arrowcount += 3
-                    if enemy.health >= 0:
-                        enemy.health -= 1
-                        if enemy.health <= 0:
-                            enemies.remove(enemy)
-                            player.kills += 1
-                            score = player.kills * wave
-                            print("Kills: ", player.kills)
-
-
-        # Player Moving Animation
-        if player.moving == True and GUI_ENABLED:
-            if current_time - last_update >= animation_cooldown:
-                frame += 1
-                if frame >= len(knight_sprites):
-                    frame = 0
-                last_update = current_time
-            player_img = knight_sprites[frame]
-        else:
-            player_img = knight_still_sprite
-
-        # Enemy Object
-        for enemy in enemies:
-            enemy.update((player.x, player.y), player.rect, enemy.speed, enemies) # Update the enemy position
-
-            ###
-            if enemy.__class__ == archer:
-                if enemy.is_attacking:
-                    if current_time - enemy.last_attack_time > enemy.delay:
-                        enemy.last_attack_time = pygame.time.get_ticks()
-                        angle = enemy.calculate_angle_to_player(player.middle)
-                        arrow_current_image = rotate_image(enemy.middle, player.middle, arrow_img)
-                        shot_arrow = Arrow(enemy.middle[0], enemy.middle[1], angle, 10, 1, arrow_current_image, field)
-                        enemy.arrows.append(shot_arrow)
-                        if enemy.inAttackRange(player.middle) == False:
-                            enemy.arrows.clear()
-                            enemy.arrows = drawn
-                            enemy.is_attacking = False
-
-                    drawn = []
-                for arrow in enemy.arrows:
-                    arrow.move()
-                    arrow.draw(screen)
-                    drawn.append(arrow)
-                    if arrow.checkOffScreen(field.sidelength):
-                        enemy.arrows.remove(arrow)
-                        drawn.remove(arrow)
-                    if arrow.check_Collision_enemy(player):
-                        enemy.arrows.remove(arrow)
-                        drawn.remove(arrow)
-                        player.health -= 1
-                        print("Kills: ", player.kills)
-
-            if enemy.hitplayer:
-                # Play player damage sound
-                if GUI_ENABLED:
-                    player_damage_sound = random.choice(player_damage)
-                    player_damage_sound.play()
-                player.health -= 1
-                enemy.hitplayer = False
-
-            if enemy.__class__ != Orc and enemy.__class__ != archer and enemy.__class__ != Ogre and GUI_ENABLED:
-                # Skalieren Sie das Bild des Gegners entsprechend der neuen Größe des Rechtecks
-                enemy_goblin_img_scaled = pygame.transform.scale(enemy_goblin_img, enemy.size)
-
-                # Rotate the enemy image to the player position
-                enemy_goblin_img_rotated = rotate_image(enemy.middle, player.middle, enemy_goblin_img_scaled)
-                # Draw Enemy Model
-                screen.blit(enemy_goblin_img_rotated, (round(enemy.x), round(enemy.y)))
-
-            if enemy.__class__ == Orc and GUI_ENABLED:
-                    # Skalieren Sie das Bild des Gegners entsprechend der neuen Größe des Rechtecks
-                    orc_img_scaled = pygame.transform.scale(orc_img, enemy.size)
-
-                    # Rotate the enemy image to the player position
-                    orc_img_rotated = rotate_image(enemy.middle, player.middle, orc_img_scaled)
-
-                    # Draw Enemy Model
-                    screen.blit(orc_img_rotated, (round(enemy.x), round(enemy.y)))
-
-            if enemy.__class__ == archer and GUI_ENABLED:
-                # Skalieren Sie das Bild des Gegners entsprechend der neuen Größe des Rechtecks
-                archer_img_scaled = pygame.transform.scale(archer_img, enemy.size)
-
-                # Rotate the enemy image to the player position
-                archer_img_rotated = rotate_image(enemy.middle, player.middle, archer_img_scaled)
-
-                # Draw Enemy Model
-                screen.blit(archer_img_rotated, (round(enemy.x), round(enemy.y)))
-
-            if enemy.__class__ == Ogre and GUI_ENABLED:
-                # Skalieren Sie das Bild des Gegners entsprechend der neuen Größe des Rechtecks
-                ogre_img_scaled = pygame.transform.scale(ogre_img, enemy.size)
-
-                # Rotate the enemy image to the player position
-                ogre_img_rotated = rotate_image(enemy.middle, player.middle, ogre_img_scaled)
-
-                # Draw Enemy Model
-                screen.blit(ogre_img_rotated, (round(enemy.x), round(enemy.y)))
-
-        if GUI_ENABLED:
-            mouse_pos = cursor.get_position()
-
-            # Rotate the player image to the mouse position
-            player_img_rotated = snap_rotate_image(player.middle, mouse_pos, player_img)
-
-            # Draw Player Model
-            player.draw(screen, player_img_rotated)
-
-            # Sidebar Information Screen
-            sidemenu.draw(screen)
-            sidemenu.draw_info(screen, player.health, player.kills, int(round(time.time()-start_time)), player.arrowcount, wave, score, highscore)
-
-            # Draw Cursor
-            cursor.draw(screen)
-
-            if not GUI_ENABLED:
-                pass
-
-        if not GUI_ENABLED:
-            # Export parameters for headless mode
-            if current_time - last_export_time >= print_interval:
-                print(export_all_params())
-                last_export_time = current_time
-
-    if status == "death_screen":
-        # Draw Death Screen
-        death_screen.draw(enemies)
-        wave = 0
-        cursor.draw(screen)
-        # --- Event handler - Death Screen ---
-
-        for event in pygame.event.get():
-            old_screen_height = screen_height
-            old_screen_width = screen_width
-            if event.type == pygame.VIDEORESIZE:
-                update_all_for_resize(old_screen_width, old_screen_height, snowflakes)
-
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if death_screen.restart_button.collidepoint(event.pos):
-                    enemycount = 3
-                    player.arrowcount = 0
-                    player.kills = 0
-                    player.health = 1
-                    score = 0
-                    start_time = time.time()
-                    status = "running"
-                elif death_screen.main_menu_button.collidepoint(event.pos):
-                    status = "mainmenu"
-                elif death_screen.quit_button.collidepoint(event.pos):
-                    run = False
-            # Quit Game
-            if event.type == pygame.QUIT:
-                run = False
-    
-    if status == "options":
-        # Draw Options
-        options.draw(screen, snowflakes)
-        cursor.draw(screen)
-
-        # --- Event handler - Options ---
-        old_screen_height = screen_height
-        old_screen_width = screen_width
-        for event in pygame.event.get():
-
-            # Resize Window Event
-            if event.type == pygame.VIDEORESIZE:
-                update_all_for_resize(old_screen_width, old_screen_height, snowflakes)
-
-            # Button Selection
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                if options.back_button.collidepoint(event.pos):
-                    status = "mainmenu"
-                if options.music_button.collidepoint(event.pos):
-                    if pygame.mixer.music.get_volume() == 0:
-                        pygame.mixer.music.set_volume(0.5)
-                        options.music_button_text = "Music: On"
-                    else:
-                        pygame.mixer.music.set_volume(0)
-                        options.music_button_text = "Music: Off"
-                if options.sound_button.collidepoint(event.pos):
-                    sound_lists = [player_sword_miss, player_sword_hit, player_damage]
-                    volume = 0 if player_sword_miss[0].get_volume() != 0 else 0.5
-                    if volume == 0:
-                        options.sound_button_text = "Sound: Off"
-                    if volume == 0.5:
-                        options.sound_button_text = "Sound: On"
-                    for sound_list in sound_lists:
-                        for sound in sound_list:
-                            sound.set_volume(volume)
-
-            # Quit Game
-            if event.type == pygame.QUIT:
-                run = False
-    
+    # This part is fine
     if GUI_ENABLED:
-        pygame.display.flip() #refresh screen
+        pygame.init()
+        pygame.mixer.init()
+        screen_width, screen_height = 1280, 720
+        screen = pygame.display.set_mode((screen_width, screen_height), pygame.RESIZABLE)
+        pygame.display.set_caption("Knight's Fury")
+        pygame.display.set_icon(game_icon)
+        pygame.mouse.set_visible(False)
+        start_screen = Start_Screen(screen_width, screen_height)
+        main_menu = MainMenu(screen_width, screen_height)
+        options = Options(screen, screen_width, screen_height)
+        death_screen = Death_Screen(screen, None, None)
+        sidemenu = SideMenu(screen_width, screen_height)
+        cursor = Cursor()
+        snowflakes = [{'x': random.randint(0, screen_width), 'y': random.randint(0, screen_height), 'size': random.randint(1, 3), 'speed': random.randint(1, 3)} for _ in range(100)]
+        ui_elements = {"screen": screen, "sidemenu": sidemenu, "cursor": cursor}
 
+    # --- Environment Setup ---
+    render_mode = "human" if GUI_ENABLED else "headless"
+    env = KnightsFuryEnv(render_mode=render_mode, ui_elements=ui_elements)
 
-if GUI_ENABLED:
-    pygame.quit()
+    # --- Agent Model Loading (Clearer Logic) ---
+    if PPO and GAME_STATE["agent_mode"]: # Only try to load if agent mode is on
 
-print("Game Closed")
+        PROJECT_ROOT_PATH = os.path.abspath(os.path.join(GAME_PATH, '..'))
+
+        model_path = os.path.join(PROJECT_ROOT_PATH, "stable_baseline", "model_to_be_loaded.zip")
+        print(f"Attempting to load agent model from: {model_path}")
+        if os.path.exists(model_path):
+            try:
+                GAME_STATE["agent_model"] = PPO.load(model_path, env=env)
+                print("Agent model loaded successfully.")
+            except Exception as e:
+                print(f"!!! CRITICAL: Failed to load agent model. Error: {e}")
+                GAME_STATE["agent_model"] = None # Ensure it's None on failure
+        else:
+            print(f"!!! CRITICAL: Agent model file not found at path.")
+            GAME_STATE["agent_model"] = None
+
+    # --- Highscore Loading ---
+    try:
+        with open(get_path("_resources", "highscore.txt"), "r") as f:
+            GAME_STATE["highscore"] = max(int(line.strip()) for line in f if line.strip().isdigit())
+    except (IOError, ValueError):
+        GAME_STATE["highscore"] = 0
+
+    # --- Main Loop Setup ---
+    obs, info = env.reset()
+    run = True
+
+    # --- Final Pre-Loop Sanity Check ---
+    if not GUI_ENABLED:
+        # If GUI is off, we MUST be in agent mode and the model MUST be loaded.
+        print("Headless mode detected. Forcing 'running' state.")
+        GAME_STATE["status"] = "running"
+
+        if not GAME_STATE["agent_model"]:
+            # This is the final gatekeeper.
+            print("ERROR: Agent model is not available for headless execution. Exiting.")
+            run = False
+        else:
+            print("Agent model is available. Starting headless run.")
+
+    # --- Main Game Loop ---
+    while run:
+        # --- Event Handling (only matters in GUI mode) ---
+        if GUI_ENABLED:
+            events = pygame.event.get()
+            for event in events:
+                if event.type == pygame.QUIT:
+                    run = False
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    GAME_STATE["status"] = "mainmenu"
+
+                # --- Menu Navigation ---
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    mouse_pos = event.pos
+                    if GAME_STATE["status"] == "start_screen" and start_screen.rect.collidepoint(mouse_pos):
+                        GAME_STATE["status"] = "mainmenu"
+
+                    elif GAME_STATE["status"] == "mainmenu":
+                        if main_menu.start_rect.collidepoint(mouse_pos):
+                            obs, info = env.reset()
+                            GAME_STATE["status"] = "running"
+                        elif main_menu.options_rect.collidepoint(mouse_pos):
+                            GAME_STATE["status"] = "options"
+                        elif main_menu.quit_rect.collidepoint(mouse_pos):
+                            run = False
+
+                    elif GAME_STATE["status"] == "options":
+                        # Add a new button rect to the Options class for this to work
+                        if not hasattr(options, 'agent_button'):
+                            options.agent_button = pygame.Rect(options.music_button.left, options.music_button.bottom + 20, options.music_button.width, options.music_button.height)
+
+                        if options.back_button.collidepoint(mouse_pos):
+                            GAME_STATE["status"] = "mainmenu"
+                        elif options.agent_button.collidepoint(mouse_pos):
+                            GAME_STATE["agent_mode"] = not GAME_STATE["agent_mode"]
+                            print(f"Agent mode toggled: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}")
+
+                    elif GAME_STATE["status"] == "death_screen":
+                        if death_screen.restart_button.collidepoint(mouse_pos):
+                            obs, info = env.reset()
+                            GAME_STATE["status"] = "running"
+                        elif death_screen.main_menu_button.collidepoint(mouse_pos):
+                            GAME_STATE["status"] = "mainmenu"
+                        elif death_screen.quit_button.collidepoint(mouse_pos):
+                            run = False
+
+        # --- Game State Machine ---
+        if GAME_STATE["status"] == "running":
+            action = 0  # Default to idle
+            if GAME_STATE["agent_mode"] and GAME_STATE["agent_model"]:
+                action, _ = GAME_STATE["agent_model"].predict(obs, deterministic=True)
+            elif GUI_ENABLED:
+                keys = pygame.key.get_pressed()
+                mouse_buttons = pygame.mouse.get_pressed()
+                mouse_pos = pygame.mouse.get_pos()
+                action = map_input_to_action(keys, mouse_buttons, mouse_pos, env.player)
+
+            obs, reward, terminated, truncated, info = env.step(int(action))
+
+            if terminated:
+                print(f"Run ended. Final Score: {env.score}")
+                if env.score > GAME_STATE["highscore"]:
+                    GAME_STATE["highscore"] = env.score
+                    try:
+                        with open(get_path("_resources", "highscore.txt"), "a") as f:
+                            f.write(str(env.score) + "\n")
+                    except IOError:
+                        print("Could not save highscore.")
+
+                if GUI_ENABLED:
+                    death_screen.player = env.player # Update with final player state
+                    death_screen.field = env.field
+                    GAME_STATE["status"] = "death_screen"
+                else:
+                    run = False
+
+            if GUI_ENABLED:
+                env.render()
+
+        elif GUI_ENABLED: # Handle drawing of menus
+            if GAME_STATE["status"] == "start_screen":
+                start_screen.draw(screen, snowflakes, 0, pygame.time.get_ticks())
+                cursor.draw(screen)
+            elif GAME_STATE["status"] == "mainmenu":
+                main_menu.draw(screen, pygame.time.get_ticks(), 0)
+                cursor.draw(screen)
+            elif GAME_STATE["status"] == "options":
+                options.draw(screen, snowflakes) # Draw the base options screen first
+
+                # =================================================================
+                # === ADD THIS BLOCK TO CREATE THE BUTTON BEFORE USING IT ===
+
+                # Check if the button has been created. If not, create it.
+                # This ensures it's only created once.
+                if not hasattr(options, 'agent_button'):
+                    # Position the new button below the music_button
+                    # This assumes options.music_button exists from your old code.
+                    # If not, use options.back_button as a reference.
+                    ref_button = options.music_button if hasattr(options, 'music_button') else options.back_button
+                    options.agent_button = pygame.Rect(
+                        ref_button.left,
+                        ref_button.bottom + 20, # 20 pixels below the reference button
+                        ref_button.width,
+                        ref_button.height
+                    )
+                # =================================================================
+
+                # Draw the new Agent Mode button background (optional, for visual consistency)
+                # You might need to adjust the color or use an image
+                screen.blit(options.button_texture, options.agent_button.topleft)
+
+                # Draw the new Agent Mode button text
+                # We need to ensure the font exists. Let's borrow it from the options object.
+                font_to_use = options.font if hasattr(options, 'font') else pygame.font.Font(None, 40)
+                agent_text = f"Agent Mode: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}"
+                text_surf = font_to_use.render(agent_text, True, (255, 255, 255))
+                text_rect = text_surf.get_rect(center=options.agent_button.center)
+                screen.blit(text_surf, text_rect)
+
+                cursor.draw(screen)
+            elif GAME_STATE["status"] == "death_screen":
+                death_screen.draw(env.enemies)
+                cursor.draw(screen)
+
+            pygame.display.flip()
+            pygame.time.Clock().tick(60)
+
+    # --- Cleanup ---
+    env.close()
+    if GUI_ENABLED:
+        pygame.quit()
+
+    print("Game Closed.")

@@ -6,7 +6,7 @@ from constants import *
 # ---------- Start Screen Class ----------
 
 class Start_Screen:
-    def __init__ (self, screen, screen_width, screen_height):
+    def __init__ (self, screen_width, screen_height):
         self.width = screen_width
         self.height = screen_height
         self.initial_screen_width = screen_width

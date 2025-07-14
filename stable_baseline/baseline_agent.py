@@ -10,8 +10,8 @@ sys.path.append(ENVIRONMENT_PATH)
 
 #from environment import KnightsFuryEnv_CONTINUOUS as KnightsFuryEnv # change depending on the model used
 
-ENVIRONMENT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Knights_Fury\code'))
-sys.path.append(ENVIRONMENT_PATH)
+CODE_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Knights_Fury\code'))
+sys.path.append(CODE_PATH)
 
 from game_headless import KnightsFuryEnv  # Import the custom environment
 
@@ -33,7 +33,8 @@ policy = model.policy
 print("Policy:", policy)
 
 # Save the model
-model.save(f"ppo_knights-fury_{timesteps}-timesteps")
+MODEL_SAVE_PATH = os.path.abspath(os.path.join(CODE_PATH, '..', '..'))
+model.save(os.path.join(MODEL_SAVE_PATH, f"ppo_knights-fury_{timesteps}-timesteps"))
 
 # Load the model
 #loaded_model = TD3.load("td3_knights_fury", env=env)

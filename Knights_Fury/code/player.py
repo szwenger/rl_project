@@ -25,7 +25,7 @@ class Player:
         self.arrowcount = 0
         self.lastarrow = 0
         
-    def move(self, field:Field):
+    def move(self, field:Field, x: float, y: float):
         key = pygame.key.get_pressed()
         if key[pygame.K_a]: 
             if self.x - self.movespeed > 0:
