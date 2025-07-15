@@ -1,50 +1,10 @@
 {
-  "game": {
-    "title": "Knight's Fury",
-    "icon_path": "_images/Knights_Fury.png",
-    "fps": 60
-  },
-  "screen": {
-    "width": 1280,
-    "height": 720,
-    "resizable": true
-  },
-  "audio": {
-    "music_volume": 0.5,
-    "sound_effects_volume": 0.5
-  },
-  "player": {
-    "health": 1,
-    "movespeed": 4,
-    "arrow_limit": 10,
-    "attack_cooldown": 500
-  },
-  "enemies": {
-    "initial_count": 3,
-    "wave_multiplier": 1.5,
-    "special_enemy_wave_interval": 5
-  },
-  "controls": {
-    "movement": {
-      "up": "W",
-      "down": "S",
-      "left": "A",
-      "right": "D"
-    },
-    "attack": {
-      "sword": "LEFT_MOUSE",
-      "arrow": "RIGHT_MOUSE"
-    },
-    "pause": "ESC"
-  },
-  "paths": {
-    "highscore_file": "_resources/highscore.txt",
-    "images": "_images/",
-    "sounds": "_sounds/",
-    "font": "_resources/public-pixel-font/PublicPixel-z84yD.ttf"
-  },
-  "export_variables": {
-    "export_player_data": false,
-    "export_enemy_data": false
+  "rewards": {
+    "on_kill_enemy": 2.0,
+    "on_hit_enemy": 0.5,
+    "on_player_death": -10.0,
+    "on_clear_wave": 10.0,
+    "on_get_hit": -1.0,
+    "per_step_penalty": -0.01
   }
 }

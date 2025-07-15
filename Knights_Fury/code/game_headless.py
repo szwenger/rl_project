@@ -5,6 +5,7 @@ import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
 import pygame
+import json
 import random
 import math
 import time
@@ -110,25 +111,18 @@ def map_input_to_action(keys, mouse_buttons, mouse_pos, player):
     # No input
     return 0 # Idle
 
-def rotate_image(source_pos, target_pos, image):
-    # ... (copy the function from your old game file) ...
-    source_pos_vector = pygame.math.Vector2(source_pos)
-    target_pos_vector = pygame.math.Vector2(target_pos)
-    direction = target_pos_vector - source_pos_vector
-    angle = math.degrees(math.atan2(-direction.y, direction.x))
+def draw_rotated_image(screen, image, position, angle):
+    """Rotates an image and blits it to the screen, centered on a given position."""
+    # Rotate the original image without changing its size.
     rotated_image = pygame.transform.rotate(image, angle)
-    new_rect = rotated_image.get_rect(center=image.get_rect(center=source_pos).center)
-    return rotated_image
+    # Get a new rectangle and set its center to the specified position.
+    new_rect = rotated_image.get_rect(center=position)
+    # Blit the rotated image to the screen using the new rect's top-left.
+    screen.blit(rotated_image, new_rect.topleft)
 
-def snap_rotate_image(source_pos, target_pos, image):
-    # ... (copy the function from your old game file) ...
-    source_pos_vector = pygame.math.Vector2(source_pos)
-    target_pos_vector = pygame.math.Vector2(target_pos)
-    direction = target_pos_vector - source_pos_vector
-    angle = math.degrees(math.atan2(-direction.y, direction.x))
-    snapped_angle = round(angle / 45) * 45
-    rotated_image = pygame.transform.rotate(image, snapped_angle)
-    return rotated_image
+def rotate_image_attack_animation(image, angle): # Add this helper
+    return pygame.transform.rotate(image, angle + 180)
+
 
 # ---------- Gymnasium Environment Wrapper ----------
 
@@ -153,9 +147,18 @@ class KnightsFuryEnv(gym.Env):
         # Obs: [player_x, player_y, player_hp, enemy_x, enemy_y, enemy_hp, dx, dy, dist, wave] (normalized)
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(10,), dtype=np.float32)
 
+        # --- Load Resources ---
+        self.rewards = self._load_reward_config()
+
         # --- Game State ---
         self.field = Field()
         self.player = Player(self.field)
+        self.last_player_attack = 0
+        self.player_is_attacking = False
+        self.player_attack_frame = 0
+        self.attack_animation_speed = 60 # ms per frame
+        self.last_attack_frame_time = 0
+        self.last_player_direction = (1, 0) # Default to looking right
         self.enemies = []
         self.wave = 0
         self.score = 0
@@ -175,6 +178,28 @@ class KnightsFuryEnv(gym.Env):
         else:
             # For headless mode, create a dummy surface for collision checks
             self._collision_surface = pygame.Surface(self.field.size)
+
+    def _load_reward_config(self):
+        """Loads reward values from config.json."""
+        try:
+            # The config.json is in the same directory as this script.
+            # CODE_PATH is globally defined at the top of the file.
+            config_path = os.path.join(CODE_PATH, 'config.json')
+            with open(config_path, 'r') as f:
+                config = json.load(f)
+            print("Reward configuration loaded successfully from config.json.")
+            return config['rewards']
+        except (FileNotFoundError, KeyError) as e:
+            print(f"!!! WARNING: Could not load config.json or 'rewards' key missing. Using default rewards. Error: {e}")
+            # Define default rewards as a fallback
+            return {
+                "on_kill_enemy": 2.0,
+                "on_hit_enemy": 0.5,
+                "on_player_death": -10.0,
+                "on_clear_wave": 10.0,
+                "on_get_hit": -1.0,
+                "per_step_penalty": -0.01
+            }
 
     def _get_obs(self):
         f_len = self.field.sidelength
@@ -229,17 +254,22 @@ class KnightsFuryEnv(gym.Env):
         self.start_time = time.time()
         self.last_player_attack = 0
 
+        # Reset animation state
+        self.player_is_attacking = False
+        self.player_attack_frame = 0
+        self.last_player_direction = (1, 0)
+
         self._spawn_wave()
 
         return self._get_obs(), {}
 
     def step(self, action):
-        reward = -0.01 # Small penalty for each step to encourage action
+        reward = self.rewards['per_step_penalty']  # Small penalty for each step taken
         terminated = False
         truncated = False # Not used, but part of the API
 
         # --- Action Handling ---
-        # 1-8: Movement
+        # 1-8: Movement Actions Block
         if 1 <= action <= 8:
             dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
             dx, dy = dirs[action - 1]
@@ -253,38 +283,52 @@ class KnightsFuryEnv(gym.Env):
             self.player.middle = (self.player.x + self.player.size[0]/2, self.player.y + self.player.size[1]/2)
             self.player.position = (self.player.x, self.player.y)
 
-        # 9-16: Attack
+        # 9-16: Attack Actions Block
         elif 9 <= action <= 16:
             current_time = int(time.time() * 1000)
             if current_time - self.last_player_attack >= self.player_attack_cooldown:
                 self.last_player_attack = current_time
+
+                # Start attack animation
+                self.player_is_attacking = True
+                self.player_attack_frame = 0
+                self.last_attack_frame_time = pygame.time.get_ticks()
+
+                # Determine attack direction based on action
                 dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
                 dx, dy = dirs[action - 9]
+
+                self.last_player_direction = (dx, dy) # Store the attack direction
 
                 # Calculate target position for headless hit check
                 target_x = self.player.middle[0] + dx * self.player.sword_size
                 target_y = self.player.middle[1] + dy * self.player.sword_size
 
                 hit_indices = self.player.check_hit_headless(self._collision_surface, self.enemies, (target_x, target_y))
-
+                if hit_indices:
+                    print(f"Player hit {len(hit_indices)} enemies in wave {self.wave}.")
+                    if GUI_ENABLED and self.render_mode != "headless":
+                        random.choice(player_sword_hit).play()
                 for idx in hit_indices:
                     if idx < len(self.enemies):
                         self.enemies[idx].health -= 1
-                        reward += 0.5 # Reward for hitting an enemy
+                        reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
 
         # --- Update Game World ---
         # Update enemies (movement, attacking player)
         for enemy in self.enemies:
             enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
             if enemy.hitplayer:
+                if GUI_ENABLED and self.render_mode != "headless":
+                    random.choice(player_damage).play()
                 self.player.health -= 1
-                reward -= 1.0 # Penalty for getting hit
+                reward -= self.rewards['on_get_hit'] # Penalty for getting hit
                 enemy.hitplayer = False
 
         # Remove dead enemies
         dead_enemies = [e for e in self.enemies if e.health <= 0]
         if dead_enemies:
-            reward += 2.0 * len(dead_enemies) # Reward for each kill
+            reward += self.rewards['on_kill_enemy'] * len(dead_enemies) # Reward for each kill
             self.player.kills += len(dead_enemies)
             self.score = self.player.kills * self.wave
             self.enemies = [e for e in self.enemies if e.health > 0]
@@ -292,11 +336,11 @@ class KnightsFuryEnv(gym.Env):
         # --- Check for End Conditions ---
         if self.player.health <= 0:
             terminated = True
-            reward = -10.0 # Large penalty for dying
+            reward = self.rewards['on_player_death'] # Large penalty for dying
 
         # --- Wave Progression ---
         if not self.enemies and not terminated:
-            reward += 10.0 # Large reward for clearing a wave
+            reward += self.rewards['on_clear_wave'] # Large reward for clearing a wave
             self._spawn_wave()
 
         obs = self._get_obs()
@@ -306,38 +350,66 @@ class KnightsFuryEnv(gym.Env):
         if self.render_mode != "human":
             return
 
-        # --- Drawing Logic (only in human mode) ---
-        self.field.draw(self.screen) # This should draw the background texture
+        # --- Define Target Position ONCE ---
+        # This block ensures 'target_pos' is always defined before it's used.
+        if GAME_STATE["agent_mode"]:
+            # Agent's target is based on its last action direction
+            target_x = self.player.middle[0] + self.last_player_direction[0]
+            target_y = self.player.middle[1] + self.last_player_direction[1]
+            target_pos = (target_x, target_y)
+        else:
+            # Human player's target is the mouse
+            target_pos = pygame.mouse.get_pos()
 
-        # Draw enemies with their textures
+        # --- Calculate angle based on the unified target_pos ---
+        # We need this angle for both the attack animation and the player sprite.
+        direction_vec = pygame.math.Vector2(target_pos) - pygame.math.Vector2(self.player.middle)
+        # Check if the vector has a length to avoid division by zero
+        if direction_vec.length() > 0:
+            angle = direction_vec.angle_to((1, 0)) # Angle to the horizontal axis
+        else:
+            angle = 0 # Default angle if target is same as player center
+
+        snapped_angle = round(-angle / 45) * 45 # Use negative angle for pygame's coordinate system
+
+        # --- Drawing Logic ---
+        self.field.draw(self.screen)
+
+        # Draw Enemies (this part was okay)
         for enemy in self.enemies:
-            # This is a simplified version. You'll need to adapt it
-            # if different enemies have different images.
-            # Let's assume a mapping exists or use a default.
             if isinstance(enemy, Ogre): img = ogre_img
             elif isinstance(enemy, Orc): img = orc_img
             elif isinstance(enemy, archer): img = archer_img
-            else: img = enemy_goblin_img # Default
-
-            # Rotate the enemy image to the player position
+            else: img = enemy_goblin_img
             scaled_img = pygame.transform.scale(img, enemy.size)
-            rotated_img = rotate_image(enemy.middle, self.player.middle, scaled_img)
-            self.screen.blit(rotated_img, enemy.rect.topleft)
 
-        # Draw player with texture
-        # Note: Player animation logic (moving vs still) needs to be tracked in the env
-        # For now, let's just draw the still sprite.
-        rotated_player_img = snap_rotate_image(self.player.middle, pygame.mouse.get_pos(), knight_still_sprite)
-        self.screen.blit(rotated_player_img, self.player.rect.topleft)
+            enemy_dx = self.player.middle[0] - enemy.middle[0]
+            enemy_dy = self.player.middle[1] - enemy.middle[1]
+            enemy_angle = math.degrees(math.atan2(-enemy_dy, enemy_dx))
+            draw_rotated_image(self.screen, scaled_img, enemy.rect.center, enemy_angle)
 
-        # Manual attacking still needs to be handled for human mode
-        # This is a bit tricky since the `step` function now drives attacks.
-        # We can add a simple visual effect for attacking.
-        if self.player.attacking: # You'll need to add this flag to the player
-            # Draw a simple attack flash or effect
-            pygame.draw.circle(self.screen, (255, 255, 0), self.player.middle, self.player.sword_size, 3)
+        # Draw Player Attack Animation (if happening)
+        if self.player_is_attacking:
+            # Update frame
+            if pygame.time.get_ticks() - self.last_attack_frame_time > self.attack_animation_speed:
+                self.player_attack_frame += 1
+                self.last_attack_frame_time = pygame.time.get_ticks()
+                if self.player_attack_frame >= len(sword_sprites):
+                    self.player_is_attacking = False
+                    self.player_attack_frame = 0
 
-        # Draw UI
+            if self.player_is_attacking:
+                sword_image = sword_sprites[self.player_attack_frame]
+                # The angle is already calculated, so we just use it.
+                # Note: sword animation might need a different rotation offset. Let's assume snapped_angle works for now.
+                draw_rotated_image(self.screen, sword_image, self.player.rect.center, snapped_angle)
+
+        # Draw Player Sprite
+        player_image_to_draw = knight_still_sprite # Or animated sprite
+        # The snapped_angle is already calculated, so we just use it.
+        draw_rotated_image(self.screen, player_image_to_draw, self.player.rect.center, snapped_angle)
+
+        # --- Draw UI ---
         if self.ui.get("sidemenu"):
             elapsed_time = int(time.time() - self.start_time)
             self.ui["sidemenu"].draw(self.screen)
@@ -345,6 +417,8 @@ class KnightsFuryEnv(gym.Env):
                                           self.player.arrowcount, self.wave, self.score, GAME_STATE["highscore"])
 
         if self.ui.get("cursor"):
+            # Hide the system cursor and draw our custom one
+            pygame.mouse.set_visible(False)
             self.ui["cursor"].draw(self.screen)
 
         pygame.display.flip()
@@ -412,6 +486,7 @@ if __name__ == "__main__":
     # --- Main Loop Setup ---
     obs, info = env.reset()
     run = True
+    start_screen_timer_start = pygame.time.get_ticks() if GUI_ENABLED else 0
 
     # --- Final Pre-Loop Sanity Check ---
     if not GUI_ENABLED:
@@ -453,12 +528,25 @@ if __name__ == "__main__":
                             run = False
 
                     elif GAME_STATE["status"] == "options":
-                        # Add a new button rect to the Options class for this to work
                         if not hasattr(options, 'agent_button'):
                             options.agent_button = pygame.Rect(options.music_button.left, options.music_button.bottom + 20, options.music_button.width, options.music_button.height)
 
                         if options.back_button.collidepoint(mouse_pos):
                             GAME_STATE["status"] = "mainmenu"
+                        elif options.music_button.collidepoint(mouse_pos):
+                            if pygame.mixer.music.get_volume() > 0:
+                                pygame.mixer.music.set_volume(0)
+                                options.music_button_text = "Music: Off"
+                            else:
+                                pygame.mixer.music.set_volume(0.5)
+                                options.music_button_text = "Music: On"
+                        elif options.sound_button.collidepoint(mouse_pos):
+                            current_volume = player_sword_miss[0].get_volume()
+                            new_volume = 0 if current_volume > 0 else 0.5
+                            for sound_list in [player_sword_miss, player_sword_hit, player_damage]:
+                                for sound in sound_list:
+                                    sound.set_volume(new_volume)
+                            options.sound_button_text = f"Sound: {'On' if new_volume > 0 else 'Off'}"
                         elif options.agent_button.collidepoint(mouse_pos):
                             GAME_STATE["agent_mode"] = not GAME_STATE["agent_mode"]
                             print(f"Agent mode toggled: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}")
@@ -496,8 +584,16 @@ if __name__ == "__main__":
                         print("Could not save highscore.")
 
                 if GUI_ENABLED:
+                    pygame.mouse.set_visible(False) # Hide cursor
+                    # Capture the screen before showing the death menu
+                    try:
+                        pygame.image.save(screen, get_path("_images", "before_death_screen.png"))
+                    except pygame.error as e:
+                        print(f"Could not save death screen image: {e}")
+                    pygame.mouse.set_visible(True) # Show cursor again for menu
                     death_screen.player = env.player # Update with final player state
                     death_screen.field = env.field
+                    death_screen.setup(env.player, env.field)
                     GAME_STATE["status"] = "death_screen"
                 else:
                     run = False
@@ -509,9 +605,14 @@ if __name__ == "__main__":
             if GAME_STATE["status"] == "start_screen":
                 start_screen.draw(screen, snowflakes, 0, pygame.time.get_ticks())
                 cursor.draw(screen)
+                if pygame.time.get_ticks() - start_screen_timer_start > 5000: # 5 seconds
+                    GAME_STATE["status"] = "mainmenu"
             elif GAME_STATE["status"] == "mainmenu":
                 main_menu.draw(screen, pygame.time.get_ticks(), 0)
                 cursor.draw(screen)
+                if not pygame.mixer.music.get_busy():
+                    pygame.mixer.music.load(get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Den_(Regular).wav"))
+                    pygame.mixer.music.play(-1)
             elif GAME_STATE["status"] == "options":
                 options.draw(screen, snowflakes) # Draw the base options screen first
 
@@ -548,6 +649,7 @@ if __name__ == "__main__":
                 cursor.draw(screen)
             elif GAME_STATE["status"] == "death_screen":
                 death_screen.draw(env.enemies)
+                pygame.mouse.set_visible(False)
                 cursor.draw(screen)
 
             pygame.display.flip()
