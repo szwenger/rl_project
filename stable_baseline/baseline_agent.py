@@ -35,7 +35,7 @@ model = PPO(
 )
 
 # Train the model
-timesteps = 10_000  # Adjust the number of timesteps as needed
+timesteps = int(input("Enter the number of desired timesteps: ")) # Adjust the number of timesteps as needed
 model.learn(total_timesteps=timesteps)
 
 policy = model.policy
