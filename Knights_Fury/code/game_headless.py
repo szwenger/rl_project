@@ -38,8 +38,6 @@ except ImportError:
     print("Warning: stable_baselines3 not found. Agent mode will not be available.")
 
 # ---------- Configuration ----------
-
-# ---------- Configuration ----------
 # Colors (R, G, B)
 RED = (255, 0, 0)
 BLUE = (0, 0, 255)
@@ -120,7 +118,7 @@ def draw_rotated_image(screen, image, position, angle):
     # Blit the rotated image to the screen using the new rect's top-left.
     screen.blit(rotated_image, new_rect.topleft)
 
-def rotate_image_attack_animation(image, angle): # Add this helper
+def rotate_image_attack_animation(image, angle):
     return pygame.transform.rotate(image, angle + 180)
 
 
@@ -153,6 +151,7 @@ class KnightsFuryEnv(gym.Env):
         # --- Game State ---
         self.field = Field()
         self.player = Player(self.field)
+        self.current_reward = 0
         self.last_player_attack = 0
         self.player_is_attacking = False
         self.player_attack_frame = 0
@@ -240,8 +239,9 @@ class KnightsFuryEnv(gym.Env):
         if not hasattr(self.player, 'max_health'): self.player.max_health = self.player.health
         for e in self.enemies:
             if not hasattr(e, 'max_health'): e.max_health = e.health
-
-        print(f"Wave {self.wave} started with {len(self.enemies)} enemies.")
+        
+        #TODO implement button probably...
+        #print(f"Wave {self.wave} started with {len(self.enemies)} enemies.")
 
 
     def reset(self, *, seed=None, options=None):
@@ -258,13 +258,16 @@ class KnightsFuryEnv(gym.Env):
         self.player_is_attacking = False
         self.player_attack_frame = 0
         self.last_player_direction = (1, 0)
+        
+        # Reset the current reward for a new episode
+        self.current_reward = 0.0 
 
         self._spawn_wave()
 
         return self._get_obs(), {}
 
     def step(self, action):
-        reward = self.rewards['per_step_penalty']  # Small penalty for each step taken
+        self.current_reward += self.rewards['per_step_penalty']  # Small penalty for each step taken
         terminated = False
         truncated = False # Not used, but part of the API
 
@@ -312,7 +315,7 @@ class KnightsFuryEnv(gym.Env):
                 for idx in hit_indices:
                     if idx < len(self.enemies):
                         self.enemies[idx].health -= 1
-                        reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
+                        self.current_reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
 
         # --- Update Game World ---
         # Update enemies (movement, attacking player)
@@ -322,13 +325,13 @@ class KnightsFuryEnv(gym.Env):
                 if GUI_ENABLED and self.render_mode != "headless":
                     random.choice(player_damage).play()
                 self.player.health -= 1
-                reward -= self.rewards['on_get_hit'] # Penalty for getting hit
+                self.current_reward += self.rewards['on_get_hit'] # Penalty for getting hit
                 enemy.hitplayer = False
 
         # Remove dead enemies
         dead_enemies = [e for e in self.enemies if e.health <= 0]
         if dead_enemies:
-            reward += self.rewards['on_kill_enemy'] * len(dead_enemies) # Reward for each kill
+            self.current_reward += self.rewards['on_kill_enemy'] * len(dead_enemies) # Reward for each kill
             self.player.kills += len(dead_enemies)
             self.score = self.player.kills * self.wave
             self.enemies = [e for e in self.enemies if e.health > 0]
@@ -336,15 +339,16 @@ class KnightsFuryEnv(gym.Env):
         # --- Check for End Conditions ---
         if self.player.health <= 0:
             terminated = True
-            reward = self.rewards['on_player_death'] # Large penalty for dying
+            self.current_reward += self.rewards['on_player_death'] # Large penalty for dying
 
         # --- Wave Progression ---
         if not self.enemies and not terminated:
-            reward += self.rewards['on_clear_wave'] # Large reward for clearing a wave
+            self.current_reward += self.rewards['on_clear_wave'] # Large reward for clearing a wave
             self._spawn_wave()
 
         obs = self._get_obs()
-        return obs, reward, terminated, truncated, {}
+                
+        return obs, self.current_reward, terminated, truncated, {}
 
     def render(self):
         if self.render_mode != "human":
@@ -436,7 +440,6 @@ if __name__ == "__main__":
     screen = None
     ui_elements = {}
 
-    # This part is fine
     if GUI_ENABLED:
         pygame.init()
         pygame.mixer.init()
@@ -565,6 +568,7 @@ if __name__ == "__main__":
             action = 0  # Default to idle
             if GAME_STATE["agent_mode"] and GAME_STATE["agent_model"]:
                 action, _ = GAME_STATE["agent_model"].predict(obs, deterministic=True)
+                print(env.current_reward)
             elif GUI_ENABLED:
                 keys = pygame.key.get_pressed()
                 mouse_buttons = pygame.mouse.get_pressed()
@@ -615,10 +619,6 @@ if __name__ == "__main__":
                     pygame.mixer.music.play(-1)
             elif GAME_STATE["status"] == "options":
                 options.draw(screen, snowflakes) # Draw the base options screen first
-
-                # =================================================================
-                # === ADD THIS BLOCK TO CREATE THE BUTTON BEFORE USING IT ===
-
                 # Check if the button has been created. If not, create it.
                 # This ensures it's only created once.
                 if not hasattr(options, 'agent_button'):
@@ -632,14 +632,11 @@ if __name__ == "__main__":
                         ref_button.width,
                         ref_button.height
                     )
-                # =================================================================
 
                 # Draw the new Agent Mode button background (optional, for visual consistency)
-                # You might need to adjust the color or use an image
                 screen.blit(options.button_texture, options.agent_button.topleft)
 
                 # Draw the new Agent Mode button text
-                # We need to ensure the font exists. Let's borrow it from the options object.
                 font_to_use = options.font if hasattr(options, 'font') else pygame.font.Font(None, 40)
                 agent_text = f"Agent Mode: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}"
                 text_surf = font_to_use.render(agent_text, True, (255, 255, 255))

@@ -4,6 +4,7 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 
 import sys
 import os
+from datetime import datetime
 
 ENVIRONMENT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'gymnasium_env'))
 sys.path.append(ENVIRONMENT_PATH)
@@ -34,7 +35,7 @@ model = PPO(
 )
 
 # Train the model
-timesteps = 500_000  # Adjust the number of timesteps as needed
+timesteps = 10_000  # Adjust the number of timesteps as needed
 model.learn(total_timesteps=timesteps)
 
 policy = model.policy
@@ -44,7 +45,7 @@ policy = model.policy
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Define the full path for the new model file
-model_name = f"ppo_knights-fury_{timesteps}-timesteps.zip"
+model_name = f"ppo_knights-fury_{timesteps}-timesteps_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.zip"
 save_path = os.path.join(SCRIPT_DIR, model_name)
 
 # Save the model

@@ -71,7 +71,7 @@ class Enemy:
     def attack(self, rect: pygame.Rect):
         weapon = pygame.Rect(self.x, self.y, self.weaponsize, self.weaponsize)
         if weapon.colliderect(rect):
-            print("HIT HIT HIT")
+            print("ENEMY HIT PLAYER")
             self.hitplayer =True
 
     def update(self, player_pos, rect : pygame.Rect, speed, enemies):
