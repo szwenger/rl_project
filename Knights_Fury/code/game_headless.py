@@ -49,13 +49,15 @@ BLACK = (0, 0, 0)
 # When running baseline_agent.py, it will instantiate the Env with render_mode="headless",
 # effectively bypassing the GUI initialization in the main block.
 GUI_ENABLED = True
+DEBUG_MODE = True
 
 # Game state dictionary to manage modes and the agent model
 GAME_STATE = {
     "agent_mode": True,
     "agent_model": None,
     "status": "start_screen", # "start_screen", "mainmenu", "options", "running", "death_screen"
-    "highscore": 0
+    "highscore": 0,
+    "debug_mode": True # Enable debug mode for additional information and visuals
 }
 
 # ---------- Helper Classes and Functions ----------
@@ -118,10 +120,6 @@ def draw_rotated_image(screen, image, position, angle):
     # Blit the rotated image to the screen using the new rect's top-left.
     screen.blit(rotated_image, new_rect.topleft)
 
-def rotate_image_attack_animation(image, angle):
-    return pygame.transform.rotate(image, angle + 180)
-
-
 # ---------- Gymnasium Environment Wrapper ----------
 
 class KnightsFuryEnv(gym.Env):
@@ -158,11 +156,13 @@ class KnightsFuryEnv(gym.Env):
         self.attack_animation_speed = 60 # ms per frame
         self.last_attack_frame_time = 0
         self.last_player_direction = (1, 0) # Default to looking right
+        self.initial_enemy_count = 3
         self.enemies = []
+        self.enemycount = self.initial_enemy_count
         self.wave = 0
         self.score = 0
         self.start_time = time.time()
-        self.player_attack_cooldown = 500  # ms
+        self.player_attack_cooldown = 700  # ms
         self.last_player_attack = 0
 
         # --- Rendering and Collision Surfaces ---
@@ -200,6 +200,20 @@ class KnightsFuryEnv(gym.Env):
                 "per_step_penalty": -0.01
             }
 
+    def _get_attack_target_pos(self, action):
+        """Calculates the precise target position for hit detection based on an action."""
+        if not (9 <= action <= 16):
+            # If not an attack action, return a default position (e.g., in front of player)
+            return (self.player.middle[0] + self.last_player_direction[0] * self.player.sword_size,
+                    self.player.middle[1] + self.last_player_direction[1] * self.player.sword_size)
+
+        dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+        dx, dy = dirs[action - 9]
+
+        target_x = self.player.middle[0] + dx * self.player.sword_size
+        target_y = self.player.middle[1] + dy * self.player.sword_size
+        return (target_x, target_y)
+
     def _get_obs(self):
         f_len = self.field.sidelength
         px_norm = self.player.x / f_len
@@ -231,18 +245,54 @@ class KnightsFuryEnv(gym.Env):
         return min(self.enemies, key=lambda e: math.hypot(e.x - self.player.x, e.y - self.player.y))
 
     def _spawn_wave(self):
+        """
+        Spawns a new wave of enemies based on the original game's scaling logic.
+        This method is called when the environment is reset or a wave is cleared.
+        """
         self.wave += 1
-        enemy_count = 1 + self.wave # Simple scaling
-        self.enemies = [SmallGoblin(self.field) for _ in range(enemy_count)]
+        print(f"--- Starting Wave {self.wave} ---")
 
-        # Set max_health for normalization
-        if not hasattr(self.player, 'max_health'): self.player.max_health = self.player.health
+        # Start with an empty list for the new wave
+        new_enemies = []
+
+        if self.wave == 1:
+            new_enemies = [SmallGoblin(self.field) for _ in range(self.initial_enemy_count)]
+        else:
+            # Spawn Goblins and Orcs based on wave number
+            num_goblins = round((self.enemycount / 2) * (self.wave -1))
+            num_orcs = self.wave - 1
+
+            new_enemies.extend([SmallGoblin(self.field) for _ in range(num_goblins)])
+            new_enemies.extend([Orc(self.field) for _ in range(num_orcs)])
+
+            # Add Ogres on wave 3 and every 5th wave thereafter
+            if self.wave == 3:
+                new_enemies.append(Ogre(self.field))
+            if self.wave > 1 and self.wave % 5 == 0:
+                num_ogres = round(self.wave / 2)
+                new_enemies.extend([Ogre(self.field) for _ in range(num_ogres)])
+
+            # Add Archers from wave 4 onwards
+            if self.wave > 3:
+                num_archers = round((self.wave-1) / 2)
+                new_enemies.extend([archer(self.field) for _ in range(num_archers)])
+
+        # Give the player more health from wave 5
+        if self.wave >= 5:
+            self.player.health = 2
+            self.player.max_health = 2 # Also update max_health for normalization
+
+        # Assign the newly created enemies to the environment
+        self.enemies = new_enemies
+
+        # Set max_health for all new enemies for observation normalization
         for e in self.enemies:
-            if not hasattr(e, 'max_health'): e.max_health = e.health
-        
-        #TODO implement button probably...
-        #print(f"Wave {self.wave} started with {len(self.enemies)} enemies.")
+            if not hasattr(e, 'max_health'):
+                e.max_health = e.health
 
+        self.enemycount += 1
+
+        print(f"Spawned {len(self.enemies)} enemies.")
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -253,6 +303,7 @@ class KnightsFuryEnv(gym.Env):
         self.score = 0
         self.start_time = time.time()
         self.last_player_attack = 0
+        self.enemycount = self.initial_enemy_count
 
         # Reset animation state
         self.player_is_attacking = False
@@ -304,10 +355,8 @@ class KnightsFuryEnv(gym.Env):
                 self.last_player_direction = (dx, dy) # Store the attack direction
 
                 # Calculate target position for headless hit check
-                target_x = self.player.middle[0] + dx * self.player.sword_size
-                target_y = self.player.middle[1] + dy * self.player.sword_size
-
-                hit_indices = self.player.check_hit_headless(self._collision_surface, self.enemies, (target_x, target_y))
+                target_pos = self._get_attack_target_pos(action)
+                hit_indices = self.player.check_hit_headless(self._collision_surface, self.enemies, target_pos)
                 if hit_indices:
                     print(f"Player hit {len(hit_indices)} enemies in wave {self.wave}.")
                     if GUI_ENABLED and self.render_mode != "headless":
@@ -404,14 +453,26 @@ class KnightsFuryEnv(gym.Env):
 
             if self.player_is_attacking:
                 sword_image = sword_sprites[self.player_attack_frame]
-                # The angle is already calculated, so we just use it.
-                # Note: sword animation might need a different rotation offset. Let's assume snapped_angle works for now.
-                draw_rotated_image(self.screen, sword_image, self.player.rect.center, snapped_angle)
+                draw_rotated_image(self.screen, sword_image, self.player.rect.center, -snapped_angle - 90)
+
+                if DEBUG_MODE:
+                    hitbox_width = self.player.size[0] * 3
+                    hitbox_height = self.player.size[1]
+
+                    target_x = self.player.middle[0] + self.last_player_direction[0] * self.player.sword_size
+                    target_y = self.player.middle[1] + self.last_player_direction[1] * self.player.sword_size
+                    hitbox_target_pos = (target_x, target_y)
+
+                    corners = self.player.calculate_corners(hitbox_target_pos, hitbox_width, hitbox_height)
+
+                    s = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+                    pygame.draw.polygon(s, (255, 0, 0, 128), corners)
+                    self.screen.blit(s, (0,0))
+
 
         # Draw Player Sprite
-        player_image_to_draw = knight_still_sprite # Or animated sprite
-        # The snapped_angle is already calculated, so we just use it.
-        draw_rotated_image(self.screen, player_image_to_draw, self.player.rect.center, snapped_angle)
+        player_image_to_draw = knight_still_sprite
+        draw_rotated_image(self.screen, player_image_to_draw, self.player.rect.center, -snapped_angle)
 
         # --- Draw UI ---
         if self.ui.get("sidemenu"):
@@ -421,7 +482,7 @@ class KnightsFuryEnv(gym.Env):
                                           self.player.arrowcount, self.wave, self.score, GAME_STATE["highscore"])
 
         if self.ui.get("cursor"):
-            # Hide the system cursor and draw our custom one
+            # Hide the system cursor and draw the custom one
             pygame.mouse.set_visible(False)
             self.ui["cursor"].draw(self.screen)
 
