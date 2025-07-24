@@ -12,6 +12,8 @@ import time
 import sys
 import os
 
+os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0' # This disables the oneDNN optimizations for tensorflow
+
 # --- Dynamically add game directories to sys.path ---
 # This ensures that the script can be run directly and from other files like baseline_agent.py
 CODE_PATH = os.path.dirname(__file__)

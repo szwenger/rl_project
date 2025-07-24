@@ -4,6 +4,7 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 
 import sys
 import os
+os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0' # This disables the oneDNN optimizations
 import json
 from datetime import datetime
 
