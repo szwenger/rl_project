@@ -1,6 +1,3 @@
-
----
-
 # Knight's Fury - Reinforcement Learning Project
 
 <img alt="Image" height="720" src="Knights_Fury/_images/_readme_images/readme_image.png" width="1280"/>
