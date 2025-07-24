@@ -49,15 +49,14 @@ BLACK = (0, 0, 0)
 # When running baseline_agent.py, it will instantiate the Env with render_mode="headless",
 # effectively bypassing the GUI initialization in the main block.
 GUI_ENABLED = True
-DEBUG_MODE = True
+DEBUG_MODE = False
 
 # Game state dictionary to manage modes and the agent model
 GAME_STATE = {
-    "agent_mode": True,
+    "agent_mode": False,
     "agent_model": None,
-    "status": "start_screen", # "start_screen", "mainmenu", "options", "running", "death_screen"
-    "highscore": 0,
-    "debug_mode": True # Enable debug mode for additional information and visuals
+    "status": "start_screen", # "start_screen", "mainmenu", "options", "running", "death_screen",
+    "highscore": 0
 }
 
 # ---------- Helper Classes and Functions ----------
@@ -70,6 +69,20 @@ class DummyScreen:
     def get_size(self):
         return self._size
 
+def play_music(track_to_play, force_restart = False):
+    """
+    Plays a music track, optionally restarting it if already playing.
+    """
+    global current_music
+
+    if current_music == track_to_play and not force_restart:
+        return
+
+    # Otherwise, load the new track, play it, and update our tracker
+    pygame.mixer.music.load(track_to_play)
+    pygame.mixer.music.play(-1) # -1 means loop indefinitely
+    current_music = track_to_play
+
 def map_input_to_action(keys, mouse_buttons, mouse_pos, player):
     """Maps human keyboard/mouse input to the environment's discrete action space."""
     # Attack action (1=LMB) has priority
@@ -78,7 +91,7 @@ def map_input_to_action(keys, mouse_buttons, mouse_pos, player):
         dy = mouse_pos[1] - player.middle[1]
 
         # atan2 gives angle in radians, convert to degrees. Y is inverted for pygame.
-        angle = math.degrees(math.atan2(-dy, dx))
+        angle = math.degrees(math.atan2(dy, dx))
 
         # Map angle to one of 8 attack directions (actions 9-16)
         if -22.5 <= angle < 22.5:   return 11 # Right
@@ -119,6 +132,23 @@ def draw_rotated_image(screen, image, position, angle):
     new_rect = rotated_image.get_rect(center=position)
     # Blit the rotated image to the screen using the new rect's top-left.
     screen.blit(rotated_image, new_rect.topleft)
+
+def load_config():
+    """Loads values from config.json."""
+    try:
+        config_path = os.path.join(CODE_PATH, 'config.json')
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+        print("Config-file loaded successfully from config.json.")
+        return config['player_params']
+    except (FileNotFoundError, KeyError) as e:
+        print(f"!!! WARNING: Could not load config.json or 'player' key missing. Using default player. Error: {e}")
+        # Define default rewards as a fallback
+        return {
+            "player_attack_cooldown": 500
+        }
+
+config = load_config()
 
 # ---------- Gymnasium Environment Wrapper ----------
 
@@ -162,8 +192,10 @@ class KnightsFuryEnv(gym.Env):
         self.wave = 0
         self.score = 0
         self.start_time = time.time()
-        self.player_attack_cooldown = 700  # ms
+        self.player_attack_cooldown = config['player_attack_cooldown']
         self.last_player_attack = 0
+        self.player_active_hitbox_corners = None
+        self.enemy_active_hitboxes = [] # A list of {'corners':[], 'lifetime':_} dicts
 
         # --- Rendering and Collision Surfaces ---
         self.screen = None
@@ -215,20 +247,23 @@ class KnightsFuryEnv(gym.Env):
         return (target_x, target_y)
 
     def _get_obs(self):
+        """
+        Generates the observation for the current state of the environment.
+        """
         f_len = self.field.sidelength
-        px_norm = self.player.x / f_len
-        py_norm = self.player.y / f_len
-        php_norm = self.player.health / getattr(self.player, 'max_health', 1)
+        px_norm = self.player.x / f_len                                                 # player x normalized
+        py_norm = self.player.y / f_len                                                 # player y normalized
+        php_norm = self.player.health / getattr(self.player, 'max_health', 1)           # player health normalized
 
         # Use the closest enemy for the observation
         closest_enemy = self._get_closest_enemy()
         if closest_enemy:
-            ex_norm = closest_enemy.x / f_len
-            ey_norm = closest_enemy.y / f_len
-            ehp_norm = closest_enemy.health / getattr(closest_enemy, 'max_health', 1)
-            dx = ex_norm - px_norm
-            dy = ey_norm - py_norm
-            dist = math.hypot(dx, dy)
+            ex_norm = closest_enemy.x / f_len                                           # enemy x normalized
+            ey_norm = closest_enemy.y / f_len                                           # enemy y normalized
+            ehp_norm = closest_enemy.health / getattr(closest_enemy, 'max_health', 1)   # enemy health normalized
+            dx = ex_norm - px_norm                                                      # distance x normalized
+            dy = ey_norm - py_norm                                                      # distance y normalized
+            dist = math.hypot(dx, dy)                                       # Euclidean distance
         else:
             ex_norm, ey_norm, ehp_norm, dx, dy, dist = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
@@ -236,51 +271,57 @@ class KnightsFuryEnv(gym.Env):
             px_norm, py_norm, php_norm,
             ex_norm, ey_norm, ehp_norm,
             dx, dy, dist,
-            self.wave / 10.0 # Normalize wave number assuming it won't exceed 10 in a typical run
+            self.wave / 10.0                                                            # Normalize wave number assuming it won't exceed 10 in a typical run
         ], dtype=np.float32)
 
     def _get_closest_enemy(self):
+        """
+        Finds the closest enemy to the player based on Euclidean distance.
+        """
         if not self.enemies:
             return None
         return min(self.enemies, key=lambda e: math.hypot(e.x - self.player.x, e.y - self.player.y))
 
     def _spawn_wave(self):
         """
-        Spawns a new wave of enemies based on the original game's scaling logic.
-        This method is called when the environment is reset or a wave is cleared.
+        Spawns a new wave of enemies based on the requested logic.
         """
         self.wave += 1
-        print(f"--- Starting Wave {self.wave} ---")
+        if DEBUG_MODE:
+            print(f"--- Starting Wave {self.wave} ---")
 
-        # Start with an empty list for the new wave
         new_enemies = []
 
+        # Wave 1 (which corresponds to your logic's "wave 0") is a special case
         if self.wave == 1:
             new_enemies = [SmallGoblin(self.field) for _ in range(self.initial_enemy_count)]
         else:
-            # Spawn Goblins and Orcs based on wave number
-            num_goblins = round((self.enemycount / 2) * (self.wave -1))
+            # For subsequent waves, calculate Goblins and Orcs
+            num_goblins = round((self.enemycount / 2) * self.wave)
             num_orcs = self.wave - 1
-
             new_enemies.extend([SmallGoblin(self.field) for _ in range(num_goblins)])
             new_enemies.extend([Orc(self.field) for _ in range(num_orcs)])
 
-            # Add Ogres on wave 3 and every 5th wave thereafter
-            if self.wave == 3:
+            # Add a single Ogre specifically on every 3rd wave
+            if self.wave > 3:
                 new_enemies.append(Ogre(self.field))
+
+            # Add a number of Ogres every 5th wave
             if self.wave > 1 and self.wave % 5 == 0:
                 num_ogres = round(self.wave / 2)
                 new_enemies.extend([Ogre(self.field) for _ in range(num_ogres)])
 
-            # Add Archers from wave 4 onwards
+            """ Maybe add Archers in the future; for now only melee enemies (whole env needs rework for ranged enemies)
+            # Add Archers from wave 4 onwards (your logic's "wave > 3")
             if self.wave > 3:
-                num_archers = round((self.wave-1) / 2)
+                num_archers = round(self.wave / 2)
                 new_enemies.extend([archer(self.field) for _ in range(num_archers)])
+            """
 
-        # Give the player more health from wave 5
-        if self.wave >= 5:
-            self.player.health = 2
-            self.player.max_health = 2 # Also update max_health for normalization
+        # Redid player health increase, compared to old game logic.
+        if self.wave % 3 == 0 and self.wave > 1:
+            self.player.health += 1
+            self.player.max_health += 1
 
         # Assign the newly created enemies to the environment
         self.enemies = new_enemies
@@ -291,14 +332,13 @@ class KnightsFuryEnv(gym.Env):
                 e.max_health = e.health
 
         self.enemycount += 1
-
         print(f"Spawned {len(self.enemies)} enemies.")
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
         self.field = Field()
         self.player = Player(self.field)
-        self.player.max_health = 1 # Set initial max health
+        self.player.max_health = 1                  # Set initial max health
         self.wave = 0
         self.score = 0
         self.start_time = time.time()
@@ -309,9 +349,10 @@ class KnightsFuryEnv(gym.Env):
         self.player_is_attacking = False
         self.player_attack_frame = 0
         self.last_player_direction = (1, 0)
-        
-        # Reset the current reward for a new episode
-        self.current_reward = 0.0 
+        self.player_active_hitbox_corners = None    # Reset player hitbox corners
+        self.enemy_active_hitboxes = []             # Reset enemy hitboxes
+
+        self.current_reward = 0.0                   # Reset the current reward for a new episode
 
         self._spawn_wave()
 
@@ -342,23 +383,32 @@ class KnightsFuryEnv(gym.Env):
             current_time = int(time.time() * 1000)
             if current_time - self.last_player_attack >= self.player_attack_cooldown:
                 self.last_player_attack = current_time
-
-                # Start attack animation
                 self.player_is_attacking = True
                 self.player_attack_frame = 0
                 self.last_attack_frame_time = pygame.time.get_ticks()
 
-                # Determine attack direction based on action
                 dirs = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
                 dx, dy = dirs[action - 9]
+                self.last_player_direction = (dx, dy)
 
-                self.last_player_direction = (dx, dy) # Store the attack direction
-
-                # Calculate target position for headless hit check
+                # --- CREATE AND STORE THE HITBOX HERE ---
                 target_pos = self._get_attack_target_pos(action)
-                hit_indices = self.player.check_hit_headless(self._collision_surface, self.enemies, target_pos)
+                hitbox_width = self.player.size[0] * 3
+                hitbox_height = self.player.size[1]
+
+                # Create the definitive corners for this attack
+                self.player_active_hitbox_corners = self.player.calculate_corners(target_pos, hitbox_width, hitbox_height)
+
+                # Use a temporary surface and the stored corners for the actual check
+                attack_polygon_shape = pygame.draw.polygon(self._collision_surface, (0,0,0), self.player_active_hitbox_corners)
+
+                hit_indices = []
+                for idx, enemy in enumerate(self.enemies):
+                    if attack_polygon_shape.colliderect(enemy.rect):
+                        hit_indices.append(idx)
                 if hit_indices:
-                    print(f"Player hit {len(hit_indices)} enemies in wave {self.wave}.")
+                    if DEBUG_MODE:
+                        print(f"Player hit {len(hit_indices)} enemies in wave {self.wave}.")
                     if GUI_ENABLED and self.render_mode != "headless":
                         random.choice(player_sword_hit).play()
                 for idx in hit_indices:
@@ -366,10 +416,27 @@ class KnightsFuryEnv(gym.Env):
                         self.enemies[idx].health -= 1
                         self.current_reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
 
+            else:
+                # If no attach action, no active hitbox
+                if not self.player_is_attacking:
+                    self.player_active_hitbox_corners = None
+
         # --- Update Game World ---
         # Update enemies (movement, attacking player)
         for enemy in self.enemies:
+            is_attacking_now = enemy.is_attacking and (pygame.time.get_ticks() - enemy.last_attack_time > enemy.delay)
+
             enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
+
+            if is_attacking_now and enemy.type == "melee":
+                hitbox_rect = pygame.Rect(0, 0, enemy.weaponsize, enemy.weaponsize)
+                hitbox_rect.center = enemy.middle
+                # Add to our list with a lifetime so it disappears
+                self.enemy_active_hitboxes.append({
+                    'rect': hitbox_rect,
+                    'lifetime': pygame.time.get_ticks() + 200 # Visible for 200ms
+                })
+
             if enemy.hitplayer:
                 if GUI_ENABLED and self.render_mode != "headless":
                     random.choice(player_damage).play()
@@ -396,7 +463,7 @@ class KnightsFuryEnv(gym.Env):
             self._spawn_wave()
 
         obs = self._get_obs()
-                
+
         return obs, self.current_reward, terminated, truncated, {}
 
     def render(self):
@@ -441,6 +508,17 @@ class KnightsFuryEnv(gym.Env):
             enemy_angle = math.degrees(math.atan2(-enemy_dy, enemy_dx))
             draw_rotated_image(self.screen, scaled_img, enemy.rect.center, enemy_angle)
 
+        if DEBUG_MODE:
+            current_time = pygame.time.get_ticks()
+            self.enemy_active_hitboxes = [
+                hb for hb in self.enemy_active_hitboxes if current_time < hb['lifetime']
+            ]
+
+            for hitbox_info in self.enemy_active_hitboxes:
+                s = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
+                pygame.draw.rect(s, (0, 255, 255, 100), hitbox_info['rect']) # Cyan
+                self.screen.blit(s, (0,0))
+
         # Draw Player Attack Animation (if happening)
         if self.player_is_attacking:
             # Update frame
@@ -455,18 +533,9 @@ class KnightsFuryEnv(gym.Env):
                 sword_image = sword_sprites[self.player_attack_frame]
                 draw_rotated_image(self.screen, sword_image, self.player.rect.center, -snapped_angle - 90)
 
-                if DEBUG_MODE:
-                    hitbox_width = self.player.size[0] * 3
-                    hitbox_height = self.player.size[1]
-
-                    target_x = self.player.middle[0] + self.last_player_direction[0] * self.player.sword_size
-                    target_y = self.player.middle[1] + self.last_player_direction[1] * self.player.sword_size
-                    hitbox_target_pos = (target_x, target_y)
-
-                    corners = self.player.calculate_corners(hitbox_target_pos, hitbox_width, hitbox_height)
-
+                if DEBUG_MODE and self.player_active_hitbox_corners is not None:
                     s = pygame.Surface(self.screen.get_size(), pygame.SRCALPHA)
-                    pygame.draw.polygon(s, (255, 0, 0, 128), corners)
+                    pygame.draw.polygon(s, (255, 0, 0, 128), self.player_active_hitbox_corners)
                     self.screen.blit(s, (0,0))
 
 
@@ -478,8 +547,10 @@ class KnightsFuryEnv(gym.Env):
         if self.ui.get("sidemenu"):
             elapsed_time = int(time.time() - self.start_time)
             self.ui["sidemenu"].draw(self.screen)
-            self.ui["sidemenu"].draw_info(self.screen, self.player.health, self.player.kills, elapsed_time,
-                                          self.player.arrowcount, self.wave, self.score, GAME_STATE["highscore"])
+
+            agent_mode_enabled = GAME_STATE["agent_mode"]
+            self.ui["sidemenu"].draw_info(agent_mode_enabled , self.screen, self.player.health, self.player.kills, elapsed_time,
+                                          self.player.arrowcount, self.wave, self.score, GAME_STATE["highscore"], self.current_reward)
 
         if self.ui.get("cursor"):
             # Hide the system cursor and draw the custom one
@@ -511,7 +582,7 @@ if __name__ == "__main__":
         pygame.mouse.set_visible(False)
         start_screen = Start_Screen(screen_width, screen_height)
         main_menu = MainMenu(screen_width, screen_height)
-        options = Options(screen, screen_width, screen_height)
+        options = Options(screen, screen_width, screen_height, agent_mode=GAME_STATE["agent_mode"], debug_mode = DEBUG_MODE)
         death_screen = Death_Screen(screen, None, None)
         sidemenu = SideMenu(screen_width, screen_height)
         cursor = Cursor()
@@ -522,15 +593,15 @@ if __name__ == "__main__":
     render_mode = "human" if GUI_ENABLED else "headless"
     env = KnightsFuryEnv(render_mode=render_mode, ui_elements=ui_elements)
 
-    # --- Agent Model Loading (Clearer Logic) ---
-    if PPO and GAME_STATE["agent_mode"]: # Only try to load if agent mode is on
-
+    # --- Agent Model Loading ---
+    if PPO:
         PROJECT_ROOT_PATH = os.path.abspath(os.path.join(GAME_PATH, '..'))
-
         model_path = os.path.join(PROJECT_ROOT_PATH, "stable_baseline", "model_to_be_loaded.zip")
+
         print(f"Attempting to load agent model from: {model_path}")
         if os.path.exists(model_path):
             try:
+                # Load the model and store it in the game state.
                 GAME_STATE["agent_model"] = PPO.load(model_path, env=env)
                 print("Agent model loaded successfully.")
             except Exception as e:
@@ -539,6 +610,12 @@ if __name__ == "__main__":
         else:
             print(f"!!! CRITICAL: Agent model file not found at path.")
             GAME_STATE["agent_model"] = None
+
+    # --- Music and Sound Setup ---
+    INTRO_MUSIC = get_path("_sounds", "ominous-soundscape-for-intense-moments-158460.mp3")
+    MENU_MUSIC = get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Den_(Regular).wav")
+    BATTLE_MUSIC = get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Dance_(Battle).wav")
+    current_music = MENU_MUSIC
 
     # --- Highscore Loading ---
     try:
@@ -586,15 +663,13 @@ if __name__ == "__main__":
                         if main_menu.start_rect.collidepoint(mouse_pos):
                             obs, info = env.reset()
                             GAME_STATE["status"] = "running"
+                            play_music(BATTLE_MUSIC, force_restart=True) # Restart battle music
                         elif main_menu.options_rect.collidepoint(mouse_pos):
                             GAME_STATE["status"] = "options"
                         elif main_menu.quit_rect.collidepoint(mouse_pos):
                             run = False
 
                     elif GAME_STATE["status"] == "options":
-                        if not hasattr(options, 'agent_button'):
-                            options.agent_button = pygame.Rect(options.music_button.left, options.music_button.bottom + 20, options.music_button.width, options.music_button.height)
-
                         if options.back_button.collidepoint(mouse_pos):
                             GAME_STATE["status"] = "mainmenu"
                         elif options.music_button.collidepoint(mouse_pos):
@@ -612,15 +687,26 @@ if __name__ == "__main__":
                                     sound.set_volume(new_volume)
                             options.sound_button_text = f"Sound: {'On' if new_volume > 0 else 'Off'}"
                         elif options.agent_button.collidepoint(mouse_pos):
-                            GAME_STATE["agent_mode"] = not GAME_STATE["agent_mode"]
-                            print(f"Agent mode toggled: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}")
+                            if PPO and GAME_STATE["agent_model"]:
+                                GAME_STATE["agent_mode"] = not GAME_STATE["agent_mode"]
+                                print(f"Agent mode toggled: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}")
+                                options.agent_button_text = f"Agent Mode: {'On' if GAME_STATE['agent_mode'] else 'Off'}"
+                            else:
+                                print("Cannot enable Agent Mode: Model not loaded.")
+                                options.agent_button_text = "Agent Mode: Unavailable"
+                        elif options.debug_button.collidepoint(mouse_pos):
+                            DEBUG_MODE = not DEBUG_MODE
+                            print(f"Debug mode toggled: {'ON' if DEBUG_MODE else 'OFF'}")
+                            options.debug_mode = DEBUG_MODE
 
                     elif GAME_STATE["status"] == "death_screen":
                         if death_screen.restart_button.collidepoint(mouse_pos):
                             obs, info = env.reset()
                             GAME_STATE["status"] = "running"
+                            play_music(BATTLE_MUSIC, force_restart=True) # Restart battle music
                         elif death_screen.main_menu_button.collidepoint(mouse_pos):
                             GAME_STATE["status"] = "mainmenu"
+                            play_music(MENU_MUSIC, force_restart=True)
                         elif death_screen.quit_button.collidepoint(mouse_pos):
                             run = False
 
@@ -629,7 +715,6 @@ if __name__ == "__main__":
             action = 0  # Default to idle
             if GAME_STATE["agent_mode"] and GAME_STATE["agent_model"]:
                 action, _ = GAME_STATE["agent_model"].predict(obs, deterministic=True)
-                print(env.current_reward)
             elif GUI_ENABLED:
                 keys = pygame.key.get_pressed()
                 mouse_buttons = pygame.mouse.get_pressed()
@@ -672,37 +757,13 @@ if __name__ == "__main__":
                 cursor.draw(screen)
                 if pygame.time.get_ticks() - start_screen_timer_start > 5000: # 5 seconds
                     GAME_STATE["status"] = "mainmenu"
+                play_music(INTRO_MUSIC, force_restart=False) # Ensure intro music is playing
             elif GAME_STATE["status"] == "mainmenu":
                 main_menu.draw(screen, pygame.time.get_ticks(), 0)
                 cursor.draw(screen)
-                if not pygame.mixer.music.get_busy():
-                    pygame.mixer.music.load(get_path("_sounds", "Minifantasy_Dungeon_Music", "Music", "Goblins_Den_(Regular).wav"))
-                    pygame.mixer.music.play(-1)
+                play_music(MENU_MUSIC, force_restart=False) # Ensure menu music is playing
             elif GAME_STATE["status"] == "options":
-                options.draw(screen, snowflakes) # Draw the base options screen first
-                # Check if the button has been created. If not, create it.
-                # This ensures it's only created once.
-                if not hasattr(options, 'agent_button'):
-                    # Position the new button below the music_button
-                    # This assumes options.music_button exists from your old code.
-                    # If not, use options.back_button as a reference.
-                    ref_button = options.music_button if hasattr(options, 'music_button') else options.back_button
-                    options.agent_button = pygame.Rect(
-                        ref_button.left,
-                        ref_button.bottom + 20, # 20 pixels below the reference button
-                        ref_button.width,
-                        ref_button.height
-                    )
-
-                # Draw the new Agent Mode button background (optional, for visual consistency)
-                screen.blit(options.button_texture, options.agent_button.topleft)
-
-                # Draw the new Agent Mode button text
-                font_to_use = options.font if hasattr(options, 'font') else pygame.font.Font(None, 40)
-                agent_text = f"Agent Mode: {'ON' if GAME_STATE['agent_mode'] else 'OFF'}"
-                text_surf = font_to_use.render(agent_text, True, (255, 255, 255))
-                text_rect = text_surf.get_rect(center=options.agent_button.center)
-                screen.blit(text_surf, text_rect)
+                options.draw(screen, snowflakes)
 
                 cursor.draw(screen)
             elif GAME_STATE["status"] == "death_screen":

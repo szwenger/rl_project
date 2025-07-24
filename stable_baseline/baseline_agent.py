@@ -4,17 +4,36 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 
 import sys
 import os
+import json
 from datetime import datetime
 
+""" Deprecated: This script is no longer used for training. The training is now done in the game_headless.py script itself.
 ENVIRONMENT_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'gymnasium_env'))
 sys.path.append(ENVIRONMENT_PATH)
-
-#from environment import KnightsFuryEnv_CONTINUOUS as KnightsFuryEnv # change depending on the model used
+"""
 
 CODE_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'Knights_Fury\\code'))
 sys.path.append(CODE_PATH)
 
 from game_headless import KnightsFuryEnv  # Import the custom environment
+
+# --- load the config file ---
+def load_config():
+    """Loads values from config.json."""
+    try:
+        config_path = os.path.join(CODE_PATH, 'config.json')
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+        print("Config-file loaded successfully from config.json.")
+        return config['player_params']
+    except (FileNotFoundError, KeyError) as e:
+        print(f"!!! WARNING: Could not load config.json or 'player' key missing. Using default player. Error: {e}")
+        # Define default rewards as a fallback
+        return {
+            "player_attack_cooldown": 1000
+        }
+
+config = load_config()
 
 # --- TENSORBOARD SETUP ---
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
@@ -34,18 +53,20 @@ model = PPO(
     tensorboard_log=LOG_DIR
 )
 
-# Train the model
-timesteps = int(input("Enter the number of desired timesteps: ")) # Adjust the number of timesteps as needed
-model.learn(total_timesteps=timesteps)
+# --- Configure model parameters ---
+timesteps = int(input("Enter the number of desired timesteps: "))       # Adjust the number of timesteps as needed
+attack_cooldown = config['player_attack_cooldown']                      # Load the attack cooldown from the config
+
+model.learn(total_timesteps=timesteps)                                  # Train the model for the specified number of timesteps
 
 policy = model.policy
-# print("Policy:", policy)
+print("Policy:", policy)
 
 # Logic for saving the model
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Define the full path for the new model file
-model_name = f"ppo_knights-fury_{timesteps}-timesteps_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.zip"
+model_name = f"ppo_knights-fury_{timesteps}-timesteps_acd-{attack_cooldown}ms_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.zip"
 save_path = os.path.join(SCRIPT_DIR, model_name)
 
 # Save the model

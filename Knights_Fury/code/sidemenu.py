@@ -40,15 +40,20 @@ class SideMenu:
         self.texture = pygame.transform.scale(scroll_img, self.size)
         self.texture = pygame.transform.scale(self.texture, self.size)
     
-    def draw_info(self, screen, health: int, kills: int, time: float, arrow_count:int, wave:int, score, highscore):
+    def draw_info(self, agent_mode_enabled, screen, health: int, kills: int, time: float, arrow_count:int, wave:int, score: int, highscore: int, current_reward: float):
         font = pygame.font.Font(get_path("_resources", "public-pixel-font", "PublicPixel-z84yD.ttf"), int(round((1/25) * screen.get_height())))
         health_text = "Health: " + str(health)
         kills_text = "Kills: " + str(kills)
         time_text = "Time: " + str(time)
-        arrows_text = "Arrows: " +str(arrow_count)
-        wave_text = "Wave: " +str(wave)
-        score_text = "Score: " +str(score)
+        arrows_text = "Arrows: " + str(arrow_count)
+        wave_text = "Wave: " + str(wave)
+        score_text = "Score: " + str(score)
         highscore_text = "Top: " + str(highscore)
+
+        if agent_mode_enabled:
+            reward_text = "Rew.: " + str(round(current_reward, 2))
+            reward_surface = font.render(reward_text, True, (0, 0, 0))
+            screen.blit(reward_surface, (int(round(self.position[0] + (1/4) * self.size[0])), int(round((13/20) * self.size[1]))))
 
         health_surface = font.render(health_text, True, (0, 0, 0))
         kills_surface = font.render(kills_text, True, (0, 0, 0))

@@ -25,6 +25,7 @@ if not os.path.exists(IMAGE_PATH):
 
 # --- Colors ---
 SCHWARZ = (0, 0, 0)
+BLACK   = SCHWARZ
 BLAU    = (17, 69, 126)
 ROT     = (255, 0, 0)
 ROT2    = (215, 20, 26)
@@ -57,6 +58,7 @@ wooden_background = pygame.image.load(get_path("_images", "wooden_texture.png"))
 cursor_img = pygame.image.load(get_path("_images", "Sword_Cursor.png"))
 arrow_img = pygame.image.load(get_path("_images", "arrow_img.png"))
 menu_button = pygame.image.load(get_path("_images", "Menu_Button.png"))
+menu_button_square = pygame.image.load(get_path("_images", "Menu_Button_Square.png"))
 
 # --- Sprites ---
 knight_sprite = pygame.image.load(get_path("_images", "_player", "Knight_sprite_sheet2.png"))

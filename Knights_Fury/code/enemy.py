@@ -34,8 +34,6 @@ class Enemy:
         self.weaponsize = int(round((self.relative_weaponsize/1000) * field.sidelength))
         self.relative_attackrange = attackrange
         self.attackrange = int(round((self.relative_attackrange/1000) * field.sidelength))
-        
-
 
     def get_direction(self, player_pos):
         dx = player_pos[0] - self.x  # Berechne den x-Abstand zum Spieler
@@ -69,10 +67,13 @@ class Enemy:
         return False
     
     def attack(self, rect: pygame.Rect):
-        weapon = pygame.Rect(self.x, self.y, self.weaponsize, self.weaponsize)
-        if weapon.colliderect(rect):
+        weapon_rect = pygame.Rect(0, 0, self.weaponsize, self.weaponsize)
+        weapon_rect.center = self.middle
+        if weapon_rect.colliderect(rect):
             print("ENEMY HIT PLAYER")
             self.hitplayer =True
+
+        return weapon_rect
 
     def update(self, player_pos, rect : pygame.Rect, speed, enemies):
         if self.is_attacking:  # If the enemy is attacking

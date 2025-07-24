@@ -6,5 +6,8 @@
     "on_clear_wave": 10.0,
     "on_get_hit": -1.0,
     "per_step_penalty": -0.001
-  }
+  },
+    "player_params": {
+      "player_attack_cooldown": 1000
+    }
 }
