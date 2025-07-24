@@ -5,6 +5,7 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 import sys
 import os
 import json
+import time
 from datetime import datetime
 
 """ Deprecated: This script is no longer used for training. The training is now done in the game_headless.py script itself.
@@ -45,14 +46,6 @@ LOG_DIR = os.path.join(SCRIPT_DIR, "logs/")
 # Create the KnightsFury environment from the custom module
 env = KnightsFuryEnv(render_mode="headless")
 
-# Create the model
-model = PPO(
-    "MlpPolicy",
-    env,
-    verbose=1,
-    tensorboard_log=LOG_DIR
-)
-
 # --- Configure model parameters ---
 timesteps = int(input("Enter the number of desired timesteps: "))       # Adjust the number of timesteps as needed
 attack_cooldown = config['player_attack_cooldown']                      # Load the attack cooldown from the config
@@ -62,13 +55,22 @@ print(f"Using attack cooldown: {attack_cooldown} ms")
 if timesteps <= 0 or not isinstance(timesteps, int):
     raise ValueError("Timesteps must be a positive integer.")
 
-# Train the model
-model.learn(total_timesteps=timesteps)                                  # Train the model for the specified number of timesteps
+# Create the model
+model = PPO(
+    "MlpPolicy",
+    env,
+    verbose=1,
+    tensorboard_log=LOG_DIR
+)
 
-policy = model.policy
-print("Policy:", policy)
+# Train the model for the specified number of timesteps
+start_time = time.time()
+model.learn(
+    total_timesteps=timesteps,
+    tb_log_name=f"ppo_knights-fury_{timesteps}-timesteps_acd-{attack_cooldown}ms_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
+)
 
-# Logic for saving the model
+# Saving the model
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Define the full path for the new model file
@@ -78,6 +80,7 @@ save_path = os.path.join(SCRIPT_DIR, model_name)
 # Save the model
 model.save(save_path)
 
+print("Trained for: ", round((time.time() - start_time)/60, 2), "minutes")
 print(f"Model saved to: {save_path}\n")
 
 print(f"TensorBoard logs saved in: {LOG_DIR}")

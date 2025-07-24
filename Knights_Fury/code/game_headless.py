@@ -92,7 +92,7 @@ def map_input_to_action(keys, mouse_buttons, mouse_pos, player):
         dx = mouse_pos[0] - player.middle[0]
         dy = mouse_pos[1] - player.middle[1]
 
-        # atan2 gives angle in radians, convert to degrees. Y is inverted for pygame.
+        # atan2 gives angle in radians, convert to degrees.
         angle = math.degrees(math.atan2(dy, dx))
 
         # Map angle to one of 8 attack directions (actions 9-16)
@@ -194,8 +194,10 @@ class KnightsFuryEnv(gym.Env):
         self.wave = 0
         self.score = 0
         self.start_time = time.time()
-        self.player_attack_cooldown = config['player_attack_cooldown']
+        self.player_attack_cooldown = ((config['player_attack_cooldown']) / 1000) * 60 # Convert ms to frames (assuming 60 FPS)
         self.last_player_attack = 0
+        self.last_player_attack_step = 0
+        self.episode_step_counter = 0
         self.player_active_hitbox_corners = None
         self.enemy_active_hitboxes = [] # A list of {'corners':[], 'lifetime':_} dicts
 
@@ -345,6 +347,8 @@ class KnightsFuryEnv(gym.Env):
         self.score = 0
         self.start_time = time.time()
         self.last_player_attack = 0
+        self.last_player_attack_step = 0
+        self.episode_step_counter = 0
         self.enemycount = self.initial_enemy_count
 
         # Reset animation state
@@ -361,7 +365,10 @@ class KnightsFuryEnv(gym.Env):
         return self._get_obs(), {}
 
     def step(self, action):
-        self.current_reward += self.rewards['per_step_penalty']  # Small penalty for each step taken
+        self.episode_step_counter += 1
+        step_reward = 0.0
+
+        step_reward += self.rewards['per_step_penalty']  # Small penalty for each step taken
         terminated = False
         truncated = False # Not used, but part of the API
 
@@ -382,9 +389,13 @@ class KnightsFuryEnv(gym.Env):
 
         # 9-16: Attack Actions Block
         elif 9 <= action <= 16:
+            """ DEPRECATED: Old time-based cooldown logic
             current_time = int(time.time() * 1000)
             if current_time - self.last_player_attack >= self.player_attack_cooldown:
-                self.last_player_attack = current_time
+            """
+            if self.episode_step_counter - self.last_player_attack_step >= self.player_attack_cooldown:
+                #self.last_player_attack = current_time # DEPRECATED: Old time-based cooldown logic
+                self.last_player_attack_step = self.episode_step_counter
                 self.player_is_attacking = True
                 self.player_attack_frame = 0
                 self.last_attack_frame_time = pygame.time.get_ticks()
@@ -416,7 +427,7 @@ class KnightsFuryEnv(gym.Env):
                 for idx in hit_indices:
                     if idx < len(self.enemies):
                         self.enemies[idx].health -= 1
-                        self.current_reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
+                        step_reward += self.rewards['on_hit_enemy'] # Reward for hitting an enemy
 
             else:
                 # If no attach action, no active hitbox
@@ -443,13 +454,13 @@ class KnightsFuryEnv(gym.Env):
                 if GUI_ENABLED and self.render_mode != "headless":
                     random.choice(player_damage).play()
                 self.player.health -= 1
-                self.current_reward += self.rewards['on_get_hit'] # Penalty for getting hit
+                step_reward += self.rewards['on_get_hit'] # Penalty for getting hit
                 enemy.hitplayer = False
 
         # Remove dead enemies
         dead_enemies = [e for e in self.enemies if e.health <= 0]
         if dead_enemies:
-            self.current_reward += self.rewards['on_kill_enemy'] * len(dead_enemies) # Reward for each kill
+            step_reward += self.rewards['on_kill_enemy'] * len(dead_enemies) # Reward for each kill
             self.player.kills += len(dead_enemies)
             self.score = self.player.kills * self.wave
             self.enemies = [e for e in self.enemies if e.health > 0]
@@ -457,16 +468,18 @@ class KnightsFuryEnv(gym.Env):
         # --- Check for End Conditions ---
         if self.player.health <= 0:
             terminated = True
-            self.current_reward += self.rewards['on_player_death'] # Large penalty for dying
+            step_reward += self.rewards['on_player_death'] # Large penalty for dying
 
         # --- Wave Progression ---
         if not self.enemies and not terminated:
-            self.current_reward += self.rewards['on_clear_wave'] # Large reward for clearing a wave
+            step_reward += self.rewards['on_clear_wave'] # Large reward for clearing a wave
             self._spawn_wave()
 
         obs = self._get_obs()
 
-        return obs, self.current_reward, terminated, truncated, {}
+        self.current_reward += step_reward
+
+        return obs, step_reward, terminated, truncated, {}
 
     def render(self):
         if self.render_mode != "human":

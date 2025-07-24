@@ -102,7 +102,9 @@ Navigate to the `stable_baseline` directory and run the script:
 *   ```bash
     python stable_baseline/baseline_agent.py
     ```
-The script will instantiate a headless version of the game and begin training. A new model file (`.zip`) will be saved in the `stable_baseline` directory upon completion.
+The script will instantiate a headless version of the game and prompt you for the number of desired timesteps, it should be trained for. After entering your number of timesteps, it will begin training and print the logs to the console. 
+
+A new model file (`.zip`) will be saved in the `stable_baseline` directory upon completion.
 
 **3. Monitor Training with TensorBoard**
 You can visualize the agent's learning progress (e.g., rewards, episode length) using TensorBoard.
