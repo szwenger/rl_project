@@ -1,8 +1,6 @@
 # Knight's Fury - Reinforcement Learning Project
 
-<img alt="Image" height="720" src="Knights_Fury/_images/_readme_images/readme_image.png" width="1280"/>
-A 2D top-down survival arena game built with Pygame. Fight for your life as a lone knight against endless waves of goblins, orcs, and ogres. The project features a complete game loop, working options and a Reinforcement Learning (RL) agent that can learn to play the game on its own using `Gymnasium` and `Stable-Baselines3`.
-
+![Image](Knights_Fury/_images/_readme_images/readme_image.png)
 ---
 
 ## 🌟 Key Features
