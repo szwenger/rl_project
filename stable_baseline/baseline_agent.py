@@ -4,7 +4,6 @@ from stable_baselines3 import PPO # Import for PPO, was used in the initial code
 
 import sys
 import os
-os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0' # This disables the oneDNN optimizations
 import json
 from datetime import datetime
 
@@ -57,7 +56,13 @@ model = PPO(
 # --- Configure model parameters ---
 timesteps = int(input("Enter the number of desired timesteps: "))       # Adjust the number of timesteps as needed
 attack_cooldown = config['player_attack_cooldown']                      # Load the attack cooldown from the config
+print(f"Using attack cooldown: {attack_cooldown} ms")
 
+# Sanity Check
+if timesteps <= 0 or not isinstance(timesteps, int):
+    raise ValueError("Timesteps must be a positive integer.")
+
+# Train the model
 model.learn(total_timesteps=timesteps)                                  # Train the model for the specified number of timesteps
 
 policy = model.policy

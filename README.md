@@ -113,7 +113,20 @@ You can visualize the agent's learning progress (e.g., rewards, episode length) 
     ```
 *   Open the URL provided in your browser (`http://localhost:6006/`).
 
-After training, you can load the new model in the game by placing it in `stable_baseline/model_to_be_loaded.zip`.
+### Loading the Trained Model
+
+The trained model will be saved in the `stable_baseline` directory as a `.zip` file. You can specify the filename in the `baseline_agent.py` script or use the default name.
+The default name is stored with the following naming convention: 
+
+```python
+    ppo_knights-fury_{timesteps}-timesteps_acd-{attack_cooldown}ms_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.zip
+```
+with 
+*   `{timesteps}` being the number of timesteps the agent was trained for
+*   `{attack_cooldown}` being the attack cooldown in milliseconds
+*   `{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}` being the current date and time
+
+You can load the new model in the game by copying the `.zip`, renaming it into `model_to_be_loaded` and placing it in `stable_baseline/model_to_be_loaded.zip`.
 
 ---
 
