@@ -3,7 +3,7 @@
 
 # Knight's Fury - Reinforcement Learning Project
 
-![Gameplay Screenshot](Knights_Fury/_images/_readme_images/readme_image.png)
+![Screenshot](Knights_Fury/_images/_readme_images/readme_image.png)
 
 A 2D top-down survival arena game built with Pygame. Fight for your life as a lone knight against endless waves of goblins, orcs, and ogres. The project features a complete game loop, working options and a Reinforcement Learning (RL) agent that can learn to play the game on its own using `Gymnasium` and `Stable-Baselines3`.
 
@@ -105,9 +105,9 @@ You can train your own agent using the provided training script.
 
 **2. Run the Training Script**
 Navigate to the `stable_baseline` directory and run the script:
-```bash
-python stable_baseline/baseline_agent.py
-```
+*   ```bash
+    python stable_baseline/baseline_agent.py
+    ```
 The script will instantiate a headless version of the game and begin training. A new model file (`.zip`) will be saved in the `stable_baseline` directory upon completion.
 
 **3. Monitor Training with TensorBoard**
@@ -122,10 +122,6 @@ You can visualize the agent's learning progress (e.g., rewards, episode length) 
 After training, you can load the new model in the game by placing it in `stable_baseline/model_to_be_loaded.zip`.
 
 ---
-
-## 📄 License
-
-Distributed under the MIT License. See `LICENSE` for more information.
 
 ## 🙏 Acknowledgements
 *   **Origin**: The game itself was programmed by Maximilian Schubert and me, Simon Zwenger, as part of our Introduction into Programming course at JGU Mainz.
