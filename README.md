@@ -134,5 +134,5 @@ You can load the new model in the game by copying the `.zip`, renaming it into `
 
 ## 🙏 Acknowledgements
 *   **Origin**: The game itself was programmed by Maximilian Schubert and me, Simon Zwenger, as part of our Introduction into Programming course at JGU Mainz.
-*   **Music & SFX**: [Minifantasy - Dungeon Music](<https://leohpaz.itch.io/minifantasy-dungeon-music-pack>) and [Minifantasy - Dungeon SFX](<https://leohpaz.itch.io/minifantasy-dungeon-sfx-pack>) by Leohpaz.
-*   **Font**: [Public Pixel Font](<https://somepx.itch.io/public-pixel-font>) by Somepx.
+*   **Music & SFX**: [Minifantasy - Dungeon Music](<https://leohpaz.itch.io/minifantasy-dungeon-sfx-pack>) and [Minifantasy - Dungeon SFX](<https://leohpaz.itch.io/minifantasy-dungeon-sfx-pack>) by Leohpaz.
+*   **Font**: [Public Pixel Font](<https://ggbot.itch.io/public-pixel-font>) by Somepx.
