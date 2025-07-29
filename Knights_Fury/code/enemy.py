@@ -26,7 +26,8 @@ class Enemy:
         self.relative_speed = speed
         self.speed = speed * (field.sidelength/1000) 
         self.is_attacking = False
-        self.last_attack_time = 0
+        self.last_attack_time = 0 # In old version this was a timestamp
+        self.last_attack_step = 0 # step counter for the attack delay
         self.rect = pygame.Rect((self.x, self.y), self.size )  
         self.middle = (self.x + self.size[0] / 2, self.y + self.size[1] / 2)
         self.hitplayer = False
@@ -75,9 +76,10 @@ class Enemy:
 
         return weapon_rect
 
-    def update(self, player_pos, rect : pygame.Rect, speed, enemies):
+    def update(self, player_pos, rect : pygame.Rect, speed, enemies, episode_step_counter: int):
         if self.is_attacking:  # If the enemy is attacking
-            if pygame.time.get_ticks() - self.last_attack_time > self.delay:  # If the attack delay has passed
+            #if pygame.time.get_ticks() - self.last_attack_time > self.delay:  # OLD: If the attack delay has passed
+            if episode_step_counter - self.last_attack_step > self.delay: # NEW: Step based
                 if self.type == "melee":
                     self.attack(rect)  # Per form the attack
                     self.is_attacking = False  # Reset the attacking state
@@ -88,12 +90,13 @@ class Enemy:
             self.y += direction_y * speed  # Update the y position of the enemy
 
             self.rect.topleft = (round(self.x), round(self.y))  # Update the position of the enemy's rectangle
-            
+
             self.enemycollide(enemies) # Check for collision with other enemies
-            
+
             if self.inAttackRange(player_pos):  # If the enemy is in range to attack
                 self.is_attacking = True  # Set the attacking state
-                self.last_attack_time = pygame.time.get_ticks()  # Set the last attack time to the current time
+                #self.last_attack_time = pygame.time.get_ticks()  # OLD: Set the last attack time to the current
+                self.last_attack_step = episode_step_counter  # NEW: Set the last attack step to the current step
         self.middle = (self.x + self.size[0] / 2, self.y + self.size[1] / 2) # Update the middle of the enemy
 
     def update_for_resize(self, field: Field, old_fieldlength: int, new_screen_width: int):
@@ -127,7 +130,8 @@ class SmallGoblin(Enemy):
     def __init__(self, field):
         self.speed = 3  
         self.size = 3 
-        self.delay = 400
+        # self.delay = 400 # 400ms delay for attack in old version
+        self.delay = round((400 / 1000) * 60 ) # Convert to frames for correct calculation
         self.health = 1
         self.weaponsize = 45
         self.attackrange = 35
@@ -138,7 +142,8 @@ class Orc(Enemy):
     def __init__(self, field):
         self.speed = 2  
         self.size = 5 
-        self.delay =650
+        # self.delay =650 # 650ms delay for attack in old version
+        self.delay = round((650 / 1000) * 60 ) # Convert to frames for correct calculation
         self.health = 2
         self.weaponsize = 65
         self.attackrange = 55
@@ -150,7 +155,8 @@ class Ogre(Enemy):
     def __init__(self, field):
         self.speed = 1  
         self.size = 10 
-        self.delay = 800
+        #self.delay = 800 # 800ms delay for attack in old version
+        self.delay = round((800 / 1000) * 60 ) # Convert to frames for correct calculation
         self.health = 4
         self.weaponsize = 150
         self.attackrange = 100
@@ -161,7 +167,8 @@ class archer(Enemy):
     def __init__(self, field):
         self.speed = 2  
         self.size = 3 
-        self.delay = 2000
+        #self.delay = 2000 # 2000ms delay for attack in old version
+        self.delay = round((2000 / 1000) * 60 ) # Convert to frames for correct calculation
         self.health = 1
         self.weaponsize = 30
         self.attackrange = 400

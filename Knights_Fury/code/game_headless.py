@@ -437,9 +437,9 @@ class KnightsFuryEnv(gym.Env):
         # --- Update Game World ---
         # Update enemies (movement, attacking player)
         for enemy in self.enemies:
-            is_attacking_now = enemy.is_attacking and (pygame.time.get_ticks() - enemy.last_attack_time > enemy.delay)
+            is_attacking_now = enemy.is_attacking and (self.episode_step_counter - enemy.last_attack_step >= enemy.delay)
 
-            enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies)
+            enemy.update(self.player.position, self.player.rect, enemy.speed, self.enemies, self.episode_step_counter)
 
             if is_attacking_now and enemy.type == "melee":
                 hitbox_rect = pygame.Rect(0, 0, enemy.weaponsize, enemy.weaponsize)
