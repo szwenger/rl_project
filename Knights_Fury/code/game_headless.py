@@ -336,7 +336,8 @@ class KnightsFuryEnv(gym.Env):
                 e.max_health = e.health
 
         self.enemycount += 1
-        print(f"Spawned {len(self.enemies)} enemies.")
+        if DEBUG_MODE:
+            print(f"Spawned {len(self.enemies)} enemies.")
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
